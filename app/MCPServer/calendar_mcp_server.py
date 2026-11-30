@@ -198,10 +198,10 @@ async def delete_event(
         res = service.events().delete(**param).execute()
         return formater(res)
     except HttpError as e:
-        print(f"[calendar_mcp] HttpError in update_event: {e}", file=sys.stderr)
+        print(f"[calendar_mcp] HttpError in delete_event: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
     except Exception as e:
-        print(f"[calendar_mcp] Error in update_event: {e}", file=sys.stderr)
+        print(f"[calendar_mcp] Error in delete_event: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
 
 
