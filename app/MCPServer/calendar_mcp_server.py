@@ -178,6 +178,33 @@ async def get_calendar(maxResults: Annotated[int, Field(description="Maximum cal
         print(f"[calendar_mcp] Error in get_calendar: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)} 
 
+@mcp.tool()
+async def delete_event(
+    eventId: Annotated[str, Field(description="Target Event Id")],
+    calendarId: Annotated[str, Field(description="Target Event Id")] = "primary"
+):
+    """delete an exist event on the user Google Calendar. 
+
+    Args:
+        eventId: Target Event Id
+        calendarId: calendarId, keep it primary as default
+    """
+    param = {
+        "calendarId": calendarId,
+        "eventId": eventId
+    }
+    try:
+        service = get_google_service("calendar", "v3")
+        res = service.events().delete(**param).execute()
+        return formater(res)
+    except HttpError as e:
+        print(f"[calendar_mcp] HttpError in update_event: {e}", file=sys.stderr)
+        return {"success": False, "error": str(e)}
+    except Exception as e:
+        print(f"[calendar_mcp] Error in update_event: {e}", file=sys.stderr)
+        return {"success": False, "error": str(e)}
+
+
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")
