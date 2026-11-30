@@ -41,8 +41,6 @@ async def invoke_AI(content: str, max_call: int = 5):
                     result = await mcp_manager.execute_tool(call.name, args)
                 except Exception as e:
                     result = json.dumps({"success": False, "error": str(e)})
-                print(f"mcp args: {args}")
-                print(f"mcp response: {result}")
             tool_response.append(
                 {
                     "type": "function_result",

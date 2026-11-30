@@ -196,14 +196,13 @@ async def delete_event(
     try:
         service = get_google_service("calendar", "v3")
         res = service.events().delete(**param).execute()
-        return formater(res)
+        return {"success": True, "message": "successfully delete event"}
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in delete_event: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
     except Exception as e:
         print(f"[calendar_mcp] Error in delete_event: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
-
 
 
 if __name__ == "__main__":
