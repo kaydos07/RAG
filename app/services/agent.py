@@ -1,23 +1,24 @@
 import json
 from app.config.settings import settings
 from app.config.llm import client
-from app.schemas.tools import tools
+from app.schemas.tools import tools, memory_tools
 from app.tool.tool_map import TOOL_MAPS
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import system_instruction
+from app.prompts.system import system_instruction, save_information_instruction
 
 
 model_name = settings.MODEL_NAME
 
+#resolving a chat request
 async def invoke_AI(content: str, max_call: int = 5):
     external_tools = tools + mcp_manager.mcp_tools
     
     response = client.interactions.create(
-                model=model_name,
-                input=content,
-                tools=external_tools,
-                system_instruction=system_instruction
-            )
+        model=model_name,
+        input=content,
+        tools=external_tools,
+        system_instruction=system_instruction
+    )
     for i in range(max_call):  
         function_call = [
             step for step in response.steps if step.type == "function_call"
@@ -30,7 +31,7 @@ async def invoke_AI(content: str, max_call: int = 5):
             args = call.arguments
             if call.name in TOOL_MAPS:
                 print(f"funtion tool called: {call.name}")
-                function = TOOL_MAPS.get(f'{call.name}') 
+                function = TOOL_MAPS.get(f"{call.name}") 
                 try:
                     result = json.dumps(function(**args), ensure_ascii=False)
                 except Exception as e:
@@ -63,3 +64,24 @@ async def invoke_AI(content: str, max_call: int = 5):
             )    
     return response.output_text
     
+#seperate ai function for background task about saving user's information
+def save_user_information_ai(content: str, max_call: int = 5):
+    response = client.interactions.create(
+        model=model_name,
+        input=content,
+        tools=memory_tools,
+        system_instruction=save_information_instruction
+    )
+    function_call = [
+        step for step in response.steps if step.type == "function_call"
+    ]
+    tool_response = []
+    for call in function_call:
+        args = call.arguments
+        if call.name == "save_user_information":
+            print(f"memory tool called: save_user_information")
+            function = TOOL_MAPS.get("save_user_information")
+            try:
+                result = json.dumps(function(**args), ensure_ascii=False)
+            except Exception as e:
+                result = json.dumps({"success": False, "error": str(e)})

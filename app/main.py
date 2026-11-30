@@ -1,6 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, BackgroundTasks
 from app.schemas.chats_schema import ChatRequest
-from .services.agent import invoke_AI
+from .services.agent import invoke_AI, save_user_information_ai
 from .config.mcp_manager import mcp_manager
 from contextlib import asynccontextmanager
 
@@ -16,6 +16,9 @@ async def lifespan(app: FastAPI):
 client = FastAPI(lifespan=lifespan)
 
 
+
 @client.post("/AI")
-async def answer(req: ChatRequest): 
-     return {"message" : await invoke_AI(req.content)}
+async def answer(req: ChatRequest, background_task: BackgroundTasks):
+    response = {"message" : await invoke_AI(req.content)} 
+    background_task.add_task(save_user_information_ai, req.content)
+    return response 

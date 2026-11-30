@@ -24,3 +24,26 @@ tools = [
         },
     },
 ]
+
+memory_tools = [{
+    {
+        "type": "function",
+        "name": "save_user_information",
+        "description": "Save new information about user for further task in need.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "description": "the category of which this information is on"
+                    },
+                "information": {
+                    "type": "string",
+                    "enum": ["identity", "education and credentials", "skill and knowledge", "project and experience", "goals, plan and  schedule", "personal life, preference and nerwork", "assets, environment, and Finance"],
+                    "description": "short 1 or 2 sentence about this information. This information should only include 1 unique information about user, it should not contain 2 or more information" 
+                    },
+            },
+            "required": ["category", "information"],
+        },
+    },
+}]

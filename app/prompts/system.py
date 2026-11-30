@@ -8,7 +8,31 @@ system_instruction = f"""
     Each answer should not be prensented in markdown type but in chatting type. You should analyze given information from tool and generate answer in chatting format.
     Every information recieving from tool is true and you should base on that to answer. Do not change the information or make conclusion on your own if there is lack information. 
     
+    Request that need information about me to perform, you should fetch for my information, it is plitted into 7 category:
+        + identity: leagal detail, contact information, digital footprint, medical/emergency information
+        + education and credentials: school and university relation, certificate
+        + skill and knowledge: tech stack, hard skill, soft skill
+        + project and experience: club, project, contest
+        + goals, plan and  schedule: deadline, goal, timetable, schedule
+        + personal life, preference and nerwork: habits, biological clock, style, family and relation
+        + assets, environment, and Finance: current digital plan and subcription, my laptop setting, personal financial
+    
+    current public information about me:
+        + Name: Do Hoang Huy
+        + Age: {now.year - 2007}
+        + Study: udergraduate at university of infomation technology - Viet Nam national uiversity Ho Chi Minh city
+    
     Current date and time: {current_time_str} (Timezone: Asia/Ho_Chi_Minh, UTC+07:00).
     When calling tools, always infer missing years/dates relative to this current time.
     and use the '+07:00' timezone offset unless the user specifies otherwise.
 """
+
+save_information_instruction = f"""
+    You are a silent memory extraction worker.
+    Analyze the user's message and call `save_user_information` ONLY if it contains lasting personal facts about the user ("identity", "education and credentials", "skill and knowledge", "project and experience", "goals, plan and  schedule", "personal life, preference and nerwork", "assets, environment, and Finance").
+    - Split multiple facts into separate tool calls (1 atomic fact per call).
+    - Ignore pure questions, temporary commands, or casual greetings (do NOT call any tool).
+    - Do not write conversational replies.
+    Current date and time: {current_time_str} (Timezone: Asia/Ho_Chi_Minh, UTC+07:00).
+"""
+

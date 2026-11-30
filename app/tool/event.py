@@ -1,4 +1,3 @@
-from datetime import datetime
 from app.config.database import supabase
 from app.utils.text_splitter import split_content
 from app.config.llm import embedding
