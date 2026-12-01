@@ -65,7 +65,7 @@ async def invoke_AI(content: str, max_call: int = 5):
     return response.output_text
     
 #seperate ai function for background task about saving user's information
-def save_user_information_ai(content: str, max_call: int = 5):
+def save_user_information_ai(content: str):
     response = client.interactions.create(
         model=model_name,
         input=content,
