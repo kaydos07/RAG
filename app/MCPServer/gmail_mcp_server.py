@@ -1,4 +1,5 @@
-from jwt import decode
+import re
+from httpx import head
 from mcp.server.mcpserver import MCPServer
 import sys
 from base64 import urlsafe_b64encode, urlsafe_b64decode
@@ -10,18 +11,64 @@ from app.services.google_auth_service import get_google_service
 
 mcp = MCPServer("email MCP server")  #v1
 
-decode 
+def decode_data(data: str): 
+    if not data:
+        return ""
+    decoded_data = urlsafe_b64decode(data + '=' * ((4 - len(data) % 4) % 4))
+    utf8_data = decoded_data.decode("utf-8", errors="replace")
+    return utf8_data
 
-def formater(email: dict): 
-    data = email.get("message").get("payload").get("body").get("data")
-    decoded_data = urlsafe_b64decode(data + '=' * (4 - len(data) % 4))
-    utf8_data = decoded_data.decode("utf-8")
-    to = [x for x in data.get("message").get("payload")]
-    response = {
-        "Success": True,
-        "id": email.get("id"),
-        "data": utf8_data
+
+def load_data(payload : dict):
+    part_string: list[str]
+    part_html: list[str] 
+    
+    def _extract(part: dict):
+        if not part:
+            return
+        
+        data = part.get("body").get("data")
+        mime_type = part.get("mimeType")
+        
+        if "multipart" in mime_type: 
+            for fraction in part.get("parts"):
+                _extract(fraction)
+        elif "text/plain" in mime_type and data: 
+            part_string.append(decode_data(data))
+        elif "text/html" in mime_type:
+            part_html.append(decode_data(data))
+            
+    _extract(payload)
+    return "\n".join(part_string).strip(), "\n".join(part_html).strip()
+
+def _strip_html(html: str) -> str:
+    text = re.sub(r"<(style|script)[^>]*>.*?</\1>", " ", html, flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+def formater(message: dict):
+    payload = message.get("payload")
+    header = {
+        head.get("name").lower(): head.get("value")
+        for head in payload.get("headers")
     }
+    
+    plain_text, html_text = load_data(payload)
+    
+    if plain_text:
+        content = plain_text
+    elif html_text:
+        content = _strip_html(html_text)
+    else:
+        content = message.get("snippet")
+
+    response = {
+        "success": True,
+        "id": message.get("id"),
+        **header,
+        "data": content,
+    }
+    
     return response
 
 @mcp.tool()
