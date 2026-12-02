@@ -26,6 +26,7 @@ async def invoke_AI(content: str, max_call: int = 5):
         if(not function_call):
             break
         tool_response = []
+        mcp_prompt = ""
         # apply function call to exteranl tool and mcp tool
         for call in function_call:
             args = call.arguments
@@ -39,6 +40,8 @@ async def invoke_AI(content: str, max_call: int = 5):
             if call.name in mcp_manager.tool_names:
                 print(f"mcp tool called: {call.name}")
                 try:
+                    if mcp_manager.tool_to_session(call.name) == "gmail": 
+                        mcp_prompt = await mcp_manager.get_cached_prompt("email_guidance")
                     result = await mcp_manager.execute_tool(call.name, args)
                 except Exception as e:
                     result = json.dumps({"success": False, "error": str(e)})
@@ -60,7 +63,7 @@ async def invoke_AI(content: str, max_call: int = 5):
                 previous_interaction_id=response.id,
                 input=tool_response,
                 tools=external_tools,
-                system_instruction=system_instruction
+                system_instruction=system_instruction + mcp_prompt
             )    
     return response.output_text
     
