@@ -11,6 +11,7 @@ class MCPManager:
         self.tool_to_session: dict[str, ClientSession] = {}
         self.tool_to_server: dict[str, str] = {}
         self.prompt_to_session: dict[str, ClientSession] = {}
+        self.prompt_to_server: dict[str, str] = {}
 
         self.mcp_tools: list[dict] = []
         self.mcp_prompts: list[dict] = []
@@ -68,6 +69,7 @@ class MCPManager:
                     raise ValueError(f"Duplicate MCP prompt name: {prompt.name}")
 
                 self.prompt_to_session[prompt.name] = session
+                self.prompt_to_server[prompt.name] = server_name
                 self.prompt_names.add(prompt.name)
                 self.mcp_prompts.append({
                     "name": prompt.name,
