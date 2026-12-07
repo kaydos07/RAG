@@ -25,7 +25,7 @@ tools = [
     },
 ]
 
-memory_tools = [{
+memory_tools = [
     {
         "type": "function",
         "name": "save_user_information",
@@ -45,5 +45,5 @@ memory_tools = [{
             },
             "required": ["category", "information"],
         },
-    },
-}]
+    }
+]

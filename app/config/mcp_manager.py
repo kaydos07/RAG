@@ -128,3 +128,5 @@ class MCPManager:
         self.tool_names.clear()
         self.prompt_names.clear()
         self.prompt_cache.clear()
+        
+mcp_manager = MCPManager()

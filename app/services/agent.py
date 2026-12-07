@@ -17,13 +17,14 @@ SERVER_PROMPTS: dict[str, list[str]] = {
 async def get_server_instruction(content: str):
     system_prompt = ""
     if "gmail" in content or "mail" in content:
-        system_prompt += mcp_manager.get_cached_prompt("email_guidance")
+        system_prompt += await mcp_manager.get_cached_prompt("email_guidance")
     return system_prompt
 
 
 #resolving a chat request
 async def invoke_AI(content: str, max_call: int = 5):
     external_tools = tools + mcp_manager.mcp_tools
+    init_server_instruction = await get_server_instruction(content) + system_instruction
     external_system_instruction = system_instruction
     server_list: set[str] = set()
      
@@ -31,7 +32,7 @@ async def invoke_AI(content: str, max_call: int = 5):
         model=model_name,
         input=content,
         tools=external_tools,
-        system_instruction= external_system_instruction + get_server_instruction(content)
+        system_instruction=init_server_instruction
     )
     for i in range(max_call):  
         function_call = [
