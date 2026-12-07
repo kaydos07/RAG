@@ -1,9 +1,15 @@
 from datetime import datetime, timedelta, timezone
 
-now = datetime.now(timezone(timedelta(hours=7)))
-current_time_str = now.strftime("%A, %Y-%m-%d %H:%M:%S+07:00")
 
-system_instruction = f"""
+def _current_time_parts() -> tuple[datetime, str]:
+    now = datetime.now(timezone(timedelta(hours=7)))
+    return now, now.strftime("%A, %Y-%m-%d %H:%M:%S+07:00")
+
+
+def get_system_instruction() -> str:
+    # Sinh system prompt động theo thời gian hiện tại
+    now, current_time_str = _current_time_parts()
+    return f"""
     you are a personal assistant. Your job is to remember your master's information and do what he want. usually, you should end your response with 'master'.
     Each answer should not be prensented in markdown type but in chatting type. You should analyze given information from tool and generate answer in chatting format.
     Every information recieving from tool is true and you should base on that to answer. Do not change the information or make conclusion on your own if there is lack information. 
@@ -27,7 +33,10 @@ system_instruction = f"""
     and use the '+07:00' timezone offset unless the user specifies otherwise.
 """
 
-save_information_instruction = f"""
+
+def get_save_information_instruction() -> str:
+    _, current_time_str = _current_time_parts()
+    return f"""
     You are a silent memory extraction worker.
     Analyze the user's message and call `save_user_information` ONLY if it contains lasting personal facts about the user ("identity", "education and credentials", "skill and knowledge", "project and experience", "goals, plan and  schedule", "personal life, preference and nerwork", "assets, environment, and Finance").
     - Split multiple facts into separate tool calls (1 atomic fact per call).
@@ -35,4 +44,8 @@ save_information_instruction = f"""
     - Do not write conversational replies.
     Current date and time: {current_time_str} (Timezone: Asia/Ho_Chi_Minh, UTC+07:00).
 """
+
+
+system_instruction = get_system_instruction()
+save_information_instruction = get_save_information_instruction()
 

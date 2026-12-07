@@ -1,107 +1,121 @@
-import json
-from app.config.settings import settings
-from app.config.llm import client
-from app.schemas.tools import tools, memory_tools
-from app.tool.tool_map import TOOL_MAPS
+import uuid
+from typing import Any
+from langchain.agents import create_agent
+from langchain.agents.middleware import ModelCallLimitMiddleware, ModelRequest, dynamic_prompt
+from langgraph.checkpoint.memory import InMemorySaver
+from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import system_instruction, save_information_instruction
+from app.prompts.system import get_save_information_instruction, get_system_instruction
+from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
+from app.tool.user import save_user_information
 
-
-model_name = settings.MODEL_NAME
 
 SERVER_PROMPTS: dict[str, list[str]] = {
     "gmail": ["email_guidance"],
 }
 
-#get initial sever instruction
-async def get_server_instruction(content: str):
-    system_prompt = ""
-    if "gmail" in content or "mail" in content:
-        system_prompt += await mcp_manager.get_cached_prompt("email_guidance")
-    return system_prompt
+llm = None
+agent = None
 
 
-#resolving a chat request
-async def invoke_AI(content: str, max_call: int = 5):
-    external_tools = tools + mcp_manager.mcp_tools
-    init_server_instruction = await get_server_instruction(content) + system_instruction
-    external_system_instruction = system_instruction
-    server_list: set[str] = set()
-     
-    response = client.interactions.create(
-        model=model_name,
-        input=content,
-        tools=external_tools,
-        system_instruction=init_server_instruction
+def _normalize_content(content: Any) -> str:
+    # Chuẩn hóa nội dung trả về (str hoặc list content blocks của Gemini) thành str
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                if block.get("type") == "text" or ("text" in block and "type" not in block):
+                    parts.append(str(block.get("text", "")))
+        return "".join(parts)
+    return "" if content is None else str(content)
+
+
+@dynamic_prompt
+def dynamic_mcp_prompt(request: ModelRequest) -> str:
+    # Bổ sung prompt chuyên biệt của MCP server dựa trên tool đã gọi và tin nhắn user gần nhất
+    base_prompt = get_system_instruction()
+    messages = request.state.get("messages", [])
+    used_servers: set[str] = set()
+    latest_human_msg = None
+
+    for msg in messages:
+        msg_type = getattr(msg, "type", None)
+        if msg_type == "human":
+            latest_human_msg = msg
+        elif msg_type == "tool":
+            tool_name = getattr(msg, "name", None)
+            if tool_name and tool_name in mcp_manager.tool_to_server:
+                used_servers.add(mcp_manager.tool_to_server[tool_name])
+        for tc in getattr(msg, "tool_calls", None) or []:
+            tc_name = tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", None)
+            if tc_name and tc_name in mcp_manager.tool_to_server:
+                used_servers.add(mcp_manager.tool_to_server[tc_name])
+
+    if latest_human_msg is not None:
+        latest_text = _normalize_content(getattr(latest_human_msg, "content", "")).lower()
+        if "gmail" in latest_text or "mail" in latest_text:
+            used_servers.add("gmail")
+
+    extra_prompts: list[str] = []
+    seen_prompts: set[str] = set()
+    for server_name in SERVER_PROMPTS:
+        if server_name not in used_servers:
+            continue
+        for prompt_name in SERVER_PROMPTS[server_name]:
+            if prompt_name in seen_prompts:
+                continue
+            cached = mcp_manager.prompt_cache.get(prompt_name)
+            if cached:
+                extra_prompts.append(cached)
+                seen_prompts.add(prompt_name)
+
+    if not extra_prompts:
+        return base_prompt
+    return base_prompt + "\n" + "\n".join(extra_prompts)
+
+
+def init_agent():
+    # Khởi tạo model và agent 1 lần trong FastAPI lifespan sau khi MCP kết nối
+    global llm, agent
+    llm = create_llm()
+    agent = create_agent(
+        model=llm,
+        tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
+        middleware=[dynamic_mcp_prompt, ModelCallLimitMiddleware(run_limit=5)],
+        checkpointer=InMemorySaver(),
     )
-    for i in range(max_call):  
-        function_call = [
-            step for step in response.steps if step.type == "function_call"
-        ]
-        if(not function_call):
-            break
-        tool_response = []
-        # apply function call to exteranl tool and mcp tool
-        for call in function_call:
-            args = call.arguments
-            if call.name in TOOL_MAPS:
-                print(f"funtion tool called: {call.name}")
-                function = TOOL_MAPS.get(f"{call.name}") 
-                try:
-                    result = json.dumps(function(**args), ensure_ascii=False)
-                except Exception as e:
-                    result = json.dumps({"success": False, "error": str(e)})
-            if call.name in mcp_manager.tool_names:
-                print(f"mcp tool called: {call.name}")
-                try: 
-                    server_name = mcp_manager.tool_to_server[call.name]
-                    if server_name not in server_list and server_name in SERVER_PROMPTS:
-                        for prompt in SERVER_PROMPTS[server_name]:
-                            external_system_instruction += await mcp_manager.get_cached_prompt(prompt)
-                    server_list.add(server_name)
-                    result = await mcp_manager.execute_tool(call.name, args)
-                except Exception as e:
-                    result = json.dumps({"success": False, "error": str(e)})
-            tool_response.append(
-                {
-                    "type": "function_result",
-                    "name": call.name,
-                    "call_id": call.id,
-                    "result": [
-                        {
-                            "type": "text", 
-                            "text": result
-                        }
-                    ],
-                }
-            )
-            response = client.interactions.create(
-                model=model_name,
-                previous_interaction_id=response.id,
-                input=tool_response,
-                tools=external_tools,
-                system_instruction=external_system_instruction
-            )    
-    return response.output_text
-    
-#seperate ai function for background task about saving user's information
-def save_user_information_ai(content: str):
-    response = client.interactions.create(
-        model=model_name,
-        input=content,
-        tools=memory_tools,
-        system_instruction=save_information_instruction
+    return agent
+
+
+# resolving a chat request
+async def invoke_AI(content: str, thread_id: str | None = None) -> str:
+    if agent is None:
+        raise RuntimeError("Agent is not initialized")
+    tid = thread_id or str(uuid.uuid4())
+    result = await agent.ainvoke(
+        {"messages": [{"role": "user", "content": content}]},
+        config={"configurable": {"thread_id": tid}},
     )
-    function_call = [
-        step for step in response.steps if step.type == "function_call"
-    ]
-    tool_response = []
-    for call in function_call:
-        args = call.arguments
-        if call.name == "save_user_information":
-            print(f"memory tool called: save_user_information")
-            function = TOOL_MAPS.get("save_user_information")
+    return _normalize_content(result["messages"][-1].content)
+
+
+# seperate ai function for background task about saving user's information
+async def save_user_information_ai(content: str):
+    # Dùng lại llm với bind_tools thay cho client.interactions.create
+    active_llm = llm or create_llm()
+    memory_llm = active_llm.bind_tools(MEMORY_TOOLS)
+    response = await memory_llm.ainvoke([
+        {"role": "system", "content": get_save_information_instruction()},
+        {"role": "user", "content": content},
+    ])
+    for call in response.tool_calls or []:
+        if call.get("name") == "save_user_information":
+            print("memory tool called: save_user_information")
             try:
-                result = json.dumps(function(**args), ensure_ascii=False)
+                await save_user_information.ainvoke(call["args"])
             except Exception as e:
-                result = json.dumps({"success": False, "error": str(e)})
+                print(f"[save_user_information_ai] Error: {e}")
