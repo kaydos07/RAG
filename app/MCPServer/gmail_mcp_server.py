@@ -101,46 +101,49 @@ def create_draft(
         
         service = get_google_service("gmail", "v1")
         res = service.users().drafts().create(**param).execute()
-        return res
+        return  formater(res.get("message"))
     except HttpError as e:
-        print(f"[calendar_mcp] HttpError in create_drafts: {e}", file=sys.stderr)
+        print(f"[gmail_mcp] HttpError in create_drafts: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
     except Exception as e:
-        print(f"[calendar_mcp] Error in create_drafts: {e}", file=sys.stderr)
+        print(f"[gmail_mcp] Error in create_drafts: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
     
     
 @mcp.tool()    
 def get_list_drafts(
     maxResults: Annotated[int, Field(description="Maximum draft result")] = 10,
-    includeSpamTrash: Annotated[bool, Field(description="whether to include spam and trash email")] = False
+    includeSpamTrash: Annotated[bool, Field(description="whether to include spam and trash email")] = False,
+    pageToken: Annotated[str, Field(description="Page Token to retrieve a specific page of result on the list")] = None
 ):
     """
         get list drafts's id on user's primary Google email.
+        The limit by default is 10, max is 500.
     """
     try:
         param = {
             "userId": "me",
             "maxResults": maxResults,
-            "includeSpamTrash": includeSpamTrash
+            "includeSpamTrash": includeSpamTrash,
+            "pageToken": pageToken
         }
         
         service = get_google_service("gmail", "v1")
         res = service.users().drafts().list(**param).execute()
         format_res = [{
-                "id": x.get(id)
-            } for x in res.get("drafts")]
-        return res
+                formater(draft.get("message"))
+            } for draft in res.get("drafts")]
+        return {"success": True, "content": format_res, "nextPageToken": res.get("nextPageToken")}
     except HttpError as e:
-        print(f"[calendar_mcp] HttpError in create_drafts: {e}", file=sys.stderr)
+        print(f"[gmail_mcp] HttpError in get_list_drafts: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
     except Exception as e:
-        print(f"[calendar_mcp] Error in create_drafts: {e}", file=sys.stderr)
+        print(f"[gmail_mcp] Error in get_list_drafts: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
 
 @mcp.tool()
 def get_draft(
-    id: Annotated[int, Field(description="target draft id ")],
+    id: Annotated[str, Field(description="target draft id ")],
 ):
     """
         get a specific draft on user's primary Google email for further email sent.
@@ -154,15 +157,70 @@ def get_draft(
         
         service = get_google_service("gmail", "v1")
         res = service.users().drafts().get(**param).execute()
-        return formater(res)
+        return formater(res.get("message"))
     except HttpError as e:
-        print(f"[calendar_mcp] HttpError in create_drafts: {e}", file=sys.stderr)
+        print(f"[gmail_mcp] HttpError in get_draft: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
     except Exception as e:
-        print(f"[calendar_mcp] Error in create_drafts: {e}", file=sys.stderr)
+        print(f"[gmail_mcp] Error in get_draft: {e}", file=sys.stderr, flush=True)
+        return {"success": False, "error": str(e)}
+
+@mcp.tool()
+def send_draft(
+    id: Annotated[str, Field(description="target draft id ")],
+):
+    """
+        get a specific draft on user's primary Google email for further email sent.
+    """
+    try:
+        param = {
+            "userId": "me",
+            "body": {
+                "id": id
+            }
+        }
+        
+        service = get_google_service("gmail", "v1")
+        res = service.users().drafts().get(**param).execute()
+        return formater(res.get("message"))
+    except HttpError as e:
+        print(f"[gmail_mcp] HttpError in send_draft: {e}", file=sys.stderr, flush=True)
+        return {"success": False, "error": str(e)}
+    except Exception as e:
+        print(f"[gmail_mcp] Error in send_draft: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
 
 
+@mcp.tool()
+async def get_list_email(
+    maxResults: Annotated[int, Field(description="Maximum message result")] = 10,
+    includeSpamTrash: Annotated[bool, Field(description="whether to include spam and trash email")] = False,
+    pageToken: Annotated[str, Field(description="Page Token to retrieve a specific page of result on the list")] = None
+):
+    """
+        Lists the messages in the user's mailbox. 
+        The limit by default is 10, max is 100.
+    """
+    try:
+        param = {
+            "userId": "me",
+            "maxResults": maxResults,
+            "includeSpamTrash": includeSpamTrash,
+            "pageToken": pageToken
+        }
+        
+        service = get_google_service("gmail", "v1")
+        res = service.users().messages().list(**param).execute()
+        format_res = [{
+                formater(x)
+            } for x in res.get("messages")]
+        return {"success": True, "content": format_res, "nextPageToken": res.get("nextPageToken")}
+    except HttpError as e:
+        print(f"[gmail_mcp] HttpError in get_list_email: {e}", file=sys.stderr, flush=True)
+        return {"success": False, "error": str(e)}
+    except Exception as e:
+        print(f"[gmail_mcp] Error in get_list_email: {e}", file=sys.stderr, flush=True)
+        return {"success": False, "error": str(e)}
 
 
 @mcp.prompt()
