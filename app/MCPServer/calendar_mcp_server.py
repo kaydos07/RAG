@@ -1,11 +1,11 @@
-from mcp.server.mcpserver import MCPServer
+from fastmcp import FastMCP
 import sys
 from googleapiclient.errors import HttpError
 from typing import Annotated
 from pydantic import Field
 from app.services.google_auth_service import get_google_service
 
-mcp = MCPServer("calendar MCP server")   #V3
+mcp = FastMCP("calendar MCP server")   #V3
 
 def formater(calendar: dict): 
     response = {

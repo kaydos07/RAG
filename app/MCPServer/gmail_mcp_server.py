@@ -1,6 +1,5 @@
 import re
-from httpx import head
-from mcp.server.mcpserver import MCPServer
+from fastmcp import FastMCP
 import sys
 from base64 import urlsafe_b64encode, urlsafe_b64decode
 from googleapiclient.errors import HttpError
@@ -9,7 +8,7 @@ from pydantic import Field
 from email.message import EmailMessage
 from app.services.google_auth_service import get_google_service
 
-mcp = MCPServer("email MCP server")  #v1
+mcp = FastMCP("email MCP server")  
 
 def decode_data(data: str): 
     if not data:

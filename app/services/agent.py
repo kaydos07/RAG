@@ -31,7 +31,7 @@ def _normalize_content(content: Any) -> str:
                 if block.get("type") == "text" or ("text" in block and "type" not in block):
                     parts.append(str(block.get("text", "")))
         return "".join(parts)
-    return "" if content is None else str(content)
+    return content or " " 
 
 
 @dynamic_prompt
@@ -50,10 +50,11 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
             tool_name = getattr(msg, "name", None)
             if tool_name and tool_name in mcp_manager.tool_to_server:
                 used_servers.add(mcp_manager.tool_to_server[tool_name])
-        for tc in getattr(msg, "tool_calls", None) or []:
-            tc_name = tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", None)
-            if tc_name and tc_name in mcp_manager.tool_to_server:
-                used_servers.add(mcp_manager.tool_to_server[tc_name])
+        elif msg_type == "ai":
+            for tc in getattr(msg, "tool_calls", None):
+                tc_name = tc.get("name") 
+                if tc_name and tc_name in mcp_manager.tool_to_server:
+                    used_servers.add(mcp_manager.tool_to_server[tc_name])
 
     if latest_human_msg is not None:
         latest_text = _normalize_content(getattr(latest_human_msg, "content", "")).lower()
@@ -92,7 +93,7 @@ def init_agent():
 
 
 # resolving a chat request
-async def invoke_AI(content: str, thread_id: str | None = None) -> str:
+async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
     if agent is None:
         raise RuntimeError("Agent is not initialized")
     tid = thread_id or str(uuid.uuid4())
@@ -100,7 +101,11 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> str:
         {"messages": [{"role": "user", "content": content}]},
         config={"configurable": {"thread_id": tid}},
     )
-    return _normalize_content(result["messages"][-1].content)
+    return  {
+        "success": True, 
+        "content": _normalize_content(result["messages"][-1].content), 
+        "thread_id": tid
+    }
 
 
 # seperate ai function for background task about saving user's information
