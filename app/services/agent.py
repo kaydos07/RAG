@@ -1,13 +1,15 @@
 import uuid
 from typing import Any
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelCallLimitMiddleware, ModelRequest, dynamic_prompt
+from langchain.agents.middleware import ModelCallLimitMiddleware, ModelRequest, dynamic_prompt, HumanInTheLoopMiddleware 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
 from app.prompts.system import get_save_information_instruction, get_system_instruction
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 from app.tool.user import save_user_information
+from app.schemas.chats_schema import Approval
 
 
 SERVER_PROMPTS: dict[str, list[str]] = {
@@ -86,11 +88,47 @@ def init_agent():
     agent = create_agent(
         model=llm,
         tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
-        middleware=[dynamic_mcp_prompt, ModelCallLimitMiddleware(run_limit=5)],
+        middleware=[
+            dynamic_mcp_prompt, 
+            ModelCallLimitMiddleware(run_limit=8),
+            HumanInTheLoopMiddleware(
+                interrupt_on={
+                    "send_draft": {
+                        "allowed_decisions": ["approve", "reject"], 
+                        "description":"send email execution require approval" 
+                    }
+                },
+                interrupt_mode="per_call"    
+            )],
         checkpointer=InMemorySaver(),
     )
     return agent
 
+
+async def human_in_the_loop(response: dict, thread_id: str): 
+    interrupts = response.interrupts
+    review = []
+    if interrupts: 
+        for interrupt in interrupts:
+            if interrupt.value.get("type") == "tool_approval":
+                review.append({
+                    "interrupt_id": getattr(interrupt, "id", ""),
+                    "name": interrupt.value.get("name", ""),
+                    "args":interrupt.value.get("args", "")
+                    }  
+                )
+        return {
+            "success": True, 
+            "interrupt": True,
+            "review": review,
+            "thread_id": thread_id
+        }
+    return {
+        "success": True, 
+        "interrupt": False,
+        "content": _normalize_content(response.value["messages"][-1].content),
+        "thread_id": thread_id,
+    }
 
 # resolving a chat request
 async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
@@ -100,18 +138,31 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
     result = await agent.ainvoke(
         {"messages": [{"role": "user", "content": content}]},
         config={"configurable": {"thread_id": tid}},
+        version="v2"
     )
-    return  {
-        "success": True, 
-        "content": _normalize_content(result["messages"][-1].content), 
-        "thread_id": tid
+    return await human_in_the_loop(result, thread_id)
+
+
+async def resume_AI(content: list[Approval], thread_id: str) -> dict:
+    if agent is None:
+        raise RuntimeError("Agent is not initialized")
+    
+    resume_payload = {
+        approve.interrupt_id: approve.model_dump(exclude={"interrupt_id"}, exclude_none=True) 
+        for approve in content
     }
+    
+    result = await agent.ainvoke(
+        Command(resume=resume_payload),
+        config={"configurable": {"thread_id": thread_id}},
+        version="v2"
+    )
+    return await human_in_the_loop(result, thread_id)
 
 
 # seperate ai function for background task about saving user's information
 async def save_user_information_ai(content: str):
-    # Dùng lại llm với bind_tools thay cho client.interactions.create
-    active_llm = llm or create_llm()
+    active_llm = create_llm()
     memory_llm = active_llm.bind_tools(MEMORY_TOOLS)
     response = await memory_llm.ainvoke([
         {"role": "system", "content": get_save_information_instruction()},
