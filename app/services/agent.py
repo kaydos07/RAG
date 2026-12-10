@@ -21,7 +21,6 @@ agent = None
 
 
 def _normalize_content(content: Any) -> str:
-    # Chuẩn hóa nội dung trả về (str hoặc list content blocks của Gemini) thành str
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -36,9 +35,9 @@ def _normalize_content(content: Any) -> str:
     return content or " " 
 
 
+    # inject specific prompt base on user request
 @dynamic_prompt
 def dynamic_mcp_prompt(request: ModelRequest) -> str:
-    # Bổ sung prompt chuyên biệt của MCP server dựa trên tool đã gọi và tin nhắn user gần nhất
     base_prompt = get_system_instruction()
     messages = request.state.get("messages", [])
     used_servers: set[str] = set()
@@ -81,8 +80,8 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
     return base_prompt + "\n" + "\n".join(extra_prompts)
 
 
+#init model
 def init_agent():
-    # Khởi tạo model và agent 1 lần trong FastAPI lifespan sau khi MCP kết nối
     global llm, agent
     llm = create_llm()
     agent = create_agent(
@@ -140,7 +139,7 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
         config={"configurable": {"thread_id": tid}},
         version="v2"
     )
-    return await human_in_the_loop(result, thread_id)
+    return await human_in_the_loop(result, tid)
 
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
