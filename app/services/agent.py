@@ -59,7 +59,7 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
 
     if latest_human_msg is not None:
         latest_text = _normalize_content(getattr(latest_human_msg, "content", "")).lower()
-        if "gmail" in latest_text or "mail" in latest_text:
+        if any(word in latest_text for word in ["mail", "email","gmail", "draft"]):
             used_servers.add("gmail")
 
     extra_prompts: list[str] = []
