@@ -1,3 +1,4 @@
+from urllib import response
 import uuid
 from typing import Any
 from langchain.agents import create_agent
@@ -18,6 +19,7 @@ SERVER_PROMPTS: dict[str, list[str]] = {
 
 llm = None
 agent = None
+memory_agent = None
 
 
 def _normalize_content(content: Any) -> str:
@@ -82,26 +84,37 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
 
 #init model
 def init_agent():
-    global llm, agent
+    global llm, agent, memory_agent
     llm = create_llm()
-    agent = create_agent(
-        model=llm,
-        tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
-        middleware=[
-            dynamic_mcp_prompt, 
-            ModelCallLimitMiddleware(run_limit=8),
-            HumanInTheLoopMiddleware(
-                interrupt_on={
-                    "send_draft": {
-                        "allowed_decisions": ["approve", "reject"], 
-                        "description":"send email execution require approval" 
-                    }
-                },
-                interrupt_mode="per_call"    
-            )],
-        checkpointer=InMemorySaver(),
-    )
-    return agent
+    try: 
+        agent = create_agent(
+            model=llm,
+            tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
+            middleware=[
+                dynamic_mcp_prompt, 
+                ModelCallLimitMiddleware(run_limit=8),
+                HumanInTheLoopMiddleware(
+                    interrupt_on={
+                        "send_draft": {
+                            "allowed_decisions": ["approve", "reject"], 
+                            "description":"send email execution require approval" 
+                        }
+                    },
+                    interrupt_mode="per_call"    
+                )],
+            checkpointer=InMemorySaver(),
+        )
+        memory_agent = create_agent(
+            model=llm,
+            tools=[*MEMORY_TOOLS],
+            system_prompt=get_save_information_instruction(),
+            middleware=[
+                ModelCallLimitMiddleware(run_limit=5),
+            ]
+        )
+        return agent
+    except Exception as e:
+        print(f"[init_agent] Error: {e}")
 
 
 async def human_in_the_loop(response: dict, thread_id: str): 
@@ -131,15 +144,16 @@ async def human_in_the_loop(response: dict, thread_id: str):
 
 # resolving a chat request
 async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
-    if agent is None:
-        raise RuntimeError("Agent is not initialized")
     tid = thread_id or str(uuid.uuid4())
-    result = await agent.ainvoke(
-        {"messages": [{"role": "user", "content": content}]},
-        config={"configurable": {"thread_id": tid}},
-        version="v2"
-    )
-    return await human_in_the_loop(result, tid)
+    try: 
+        result = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": content}]},
+            config={"configurable": {"thread_id": tid}},
+            version="v2"
+        )
+        return await human_in_the_loop(result, tid)
+    except Exception as e:
+        print(f"[invoke_AI] Error: {e}")
 
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
@@ -161,16 +175,10 @@ async def resume_AI(content: list[Approval], thread_id: str) -> dict:
 
 # seperate ai function for background task about saving user's information
 async def save_user_information_ai(content: str):
-    active_llm = create_llm()
-    memory_llm = active_llm.bind_tools(MEMORY_TOOLS)
-    response = await memory_llm.ainvoke([
-        {"role": "system", "content": get_save_information_instruction()},
-        {"role": "user", "content": content},
-    ])
-    for call in response.tool_calls or []:
-        if call.get("name") == "save_user_information":
-            print("memory tool called: save_user_information")
-            try:
-                await save_user_information.ainvoke(call["args"])
-            except Exception as e:
-                print(f"[save_user_information_ai] Error: {e}")
+    try: 
+        await memory_agent.ainvoke(
+            {"messages": [{"role": "user", "content": content}]},
+            version="v2"
+        )
+    except Exception as e:
+        print(f"[save_user_information_ai] Error: {e}")

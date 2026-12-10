@@ -1,13 +1,25 @@
-from typing import Annotated
+from typing import Annotated, Literal
+from unicodedata import category
 from pydantic import Field
 from app.config.database import supabase
 from app.config.llm import embedding
 from langchain.tools import tool
 
+memory_category = Literal[
+    "identity",
+    "education and credentials",
+    "skill and knowledge",
+    "project and experience",
+    "goals, plan and  schedule",
+    "personal life, preference and network",
+    "assets, environment, and Finance"
+]
+
+
 @tool
 def save_user_information(
-    category: Annotated[str, Field(description="the category of which this information is on (one of: 'identity', 'education and credentials', 'skill and knowledge', 'project and experience', 'goals, plan and  schedule', 'personal life, preference and nerwork', 'assets, environment, and Finance')")],
-    information: Annotated[str, Field(description="short 1 or 2 sentence about this information. This information should only include 1 unique information about user, it should not contain 2 or more information")],
+    category: Annotated[memory_category, Field(description="Category of this user information")],
+    information: Annotated[str, Field(description="Short 1-2 sentence fact containing exactly 1 unique piece of information about the user")],
 ):
     """Save new information about user for further task in need."""
     
@@ -22,7 +34,7 @@ def save_user_information(
             })
             .execute()
         )
+        return {"success": True, "message": "successfully save user's information"}
     except Exception as e:
-        print(f"[save_event] save user's information error: {e}")
+        print(f"[save_user_information] error: {e}")
         return {"success": False, "error": f"Cannot save user's information: {e}"}
-    return {"success": True, "message": "successfully save user's information"}

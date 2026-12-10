@@ -21,7 +21,7 @@ client = FastAPI(lifespan=lifespan)
 @client.post("/AI")
 async def answer(req: ChatRequest, background_task: BackgroundTasks):
     response = await invoke_AI(req.content, thread_id=req.thread_id)
-    # background_task.add_task(save_user_information_ai, req.content)
+    background_task.add_task(save_user_information_ai, req.content)
     return response 
 
 
