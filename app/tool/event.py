@@ -1,8 +1,16 @@
+from typing import Annotated
+from pydantic import Field
 from app.config.database import supabase
 from app.utils.text_splitter import split_content
 from app.config.llm import embedding
+from langchain.tools import tool
 
-def save_event(title: str, description: str, date: str): 
+@tool
+def save_event(
+    title: Annotated[str, Field(description="short and clear about the event. Straight to the main point of the event")],
+    description: Annotated[str, Field(description="detailed note about the event.")],
+    date: Annotated[str, Field(description="Date and time of the event in ISO 8601 format (e.g., '2026-11-25T14:30:00+07:00')")],
+): 
     """Save an upcoming event with its title, detailed description, and scheduled date/time into memory"""
     parent_chunk = split_content(description, 1500)
     for parent in parent_chunk:
