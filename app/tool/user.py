@@ -1,9 +1,12 @@
 from typing import Annotated, Literal
-from unicodedata import category
 from pydantic import Field
 from app.config.database import supabase
 from app.config.llm import embedding
 from langchain.tools import tool
+from langchain_community.retrievers import BM25Retriever
+from langchain_core.documents import Document
+       
+
 
 memory_category = Literal[
     "identity",
@@ -24,13 +27,13 @@ def save_user_information(
     """Save new information about user for further task in need."""
     
     try:
-        embed_content = embedding(information, "RETRIEVAL_DOCUMENT")
+        embedded_content = embedding(information, "RETRIEVAL_DOCUMENT")
         parent_data_exec = (
             supabase.table("user_memories")
             .insert({
                 "category": category,
                 "content": information,
-                "embedding": embed_content
+                "embedding": embedded_content
             })
             .execute()
         )
@@ -38,3 +41,74 @@ def save_user_information(
     except Exception as e:
         print(f"[save_user_information] error: {e}")
         return {"success": False, "error": f"Cannot save user's information: {e}"}
+    
+    
+#rerank doc result from embedding and BM25 query
+def reciprocal_rank_fusion(result_lists, smoothing=60) -> list:
+    scores, docs_by_key = {}, {}
+    for docs in result_lists:
+        for rank, doc in enumerate(docs):
+            key = doc.page_content
+            docs_by_key[key] = doc
+            scores[key] = scores.get(key, 0) + 1 / (smoothing + rank)
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    return [docs_by_key[key] for key in ranked]
+    
+    
+@tool
+async def get_user_information(
+    category: Annotated[memory_category, Field(description="Category of this user information")],
+    keyword: Annotated[str, Field(description="a key word or phrase related to the needed information")] = "",
+    res_limit: Annotated[int, Field(description="max result")] = 6
+):
+    """
+        get user personal information for futher task
+    """
+    try:
+        
+        docs = (
+            supabase.table("user_memories")
+                .select("content")
+                .eq("category", category)
+                .execute()
+        )
+        
+        all_docs = [Document(page_content=infor.get("content")) for infor in docs.data]
+        
+        if not keyword:
+            return {
+                "success": True,
+                "content": "\n".join([doc.page_content for doc in all_docs[:res_limit]])
+            }
+            
+        const_k = max(res_limit * 1.5, 5)    
+            
+        embedded_content = embedding(keyword, "RETRIEVAL_QUERY")
+        embedding_query = (
+            supabase.rpc("get_personal_embedding_information",{
+                    "category_query": category,
+                    "res_limit": const_k,
+                    "embedding_query": embedded_content
+                })
+                .execute()
+        )
+        embedding_doc = [
+            Document(page_content=infor.get("content")) 
+            for infor in embedding_query.data
+        ]
+        
+        keyword_retriever = BM25Retriever.from_documents(all_docs)
+        keyword_retriever.k = min(const_k, len(all_docs))
+
+        keyword_doc = await keyword_retriever.ainvoke(keyword)
+        
+        assemble_retriever = reciprocal_rank_fusion(result_lists=[embedding_doc, keyword_doc])[:res_limit]
+        
+        return {
+            "success": True,
+            "content": "\n".join([doc.page_content for doc in assemble_retriever])
+        }
+    except Exception as e:
+        print(f"[save_user_information] error: {e}")
+        return {"success": False, "error": f"Cannot save user's information: {e}"}
+    
