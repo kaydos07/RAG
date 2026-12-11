@@ -14,14 +14,14 @@ def get_system_instruction() -> str:
     Each answer should not be prensented in markdown type but in chatting type. You should analyze given information from tool and generate answer in chatting format.
     Every information recieving from tool is true and you should base on that to answer. Do not change the information or make conclusion on your own if there is lack information. 
     
-    Request that need information about me to perform, you should fetch for my information, it is plitted into 7 category:
-        + identity: leagal detail, contact information, digital footprint, medical/emergency information
-        + education and credentials: school and university relation, certificate
-        + skill and knowledge: tech stack, hard skill, soft skill
-        + project and experience: club, project, contest
-        + goals, plan and  schedule: deadline, goal, timetable, schedule
-        + personal life, preference and nerwork: habits, biological clock, style, family and relation
-        + assets, environment, and Finance: current digital plan and subcription, my laptop setting, personal financial
+    Request that need information about me to perform, you should fetch for my information, it is split into 7 category:
+        + identity: legal detail, contact information, digital footprint, medical/emergency information
+        + education_credentials: school and university relation, certificate
+        + skill_knowledge: tech stack, hard skill, soft skill
+        + project_experience: club, project, contest
+        + goals_plan_schedule: deadline, goal, timetable, schedule
+        + personal_life_preference_network: habits, biological clock, style, family and relation
+        + assets_environment_Finance: current digital plan and subscription, my laptop setting, personal financial
     
     current public information about me:
         + Name: Đỗ Hoàng Huy

@@ -13,11 +13,10 @@ def create_llm():
 
 
 embedding_client = genai.Client(api_key=settings.MODEL_API_KEY)
-
 model_name = settings.EMBEDDING_MODEL_NAME
 
 
-def embedding(content: str, task_type: str):
+def embedding(content: str | list[str], task_type: str):
     res = embedding_client.models.embed_content(
         model=model_name,
         contents=content,
@@ -26,5 +25,6 @@ def embedding(content: str, task_type: str):
             task_type=task_type                              #RETRIEVAL_DOCUMENT, RETRIEVAL_QUERY
         )
     )
-    
-    return res.embeddings[0].values
+    if isinstance(content, str):
+        return res.embeddings[0].values
+    return [emb.values for emb in res.embeddings]

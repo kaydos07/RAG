@@ -10,12 +10,12 @@ from langchain_core.documents import Document
 
 memory_category = Literal[
     "identity",
-    "education and credentials",
-    "skill and knowledge",
-    "project and experience",
-    "goals, plan and  schedule",
-    "personal life, preference and network",
-    "assets, environment, and Finance"
+    "education_credentials",
+    "skill_knowledge",
+    "project_experience",
+    "goals_plan_schedule",
+    "personal_life_preference_network",
+    "assets_environment_finance"
 ]
 
 
@@ -33,7 +33,7 @@ def save_user_information(
             .insert({
                 "category": category,
                 "content": information,
-                "embedding": embedded_content
+                "embedding": embedded_content,
             })
             .execute()
         )
@@ -41,6 +41,8 @@ def save_user_information(
     except Exception as e:
         print(f"[save_user_information] error: {e}")
         return {"success": False, "error": f"Cannot save user's information: {e}"}
+    
+
     
     
 #rerank doc result from embedding and BM25 query
@@ -112,3 +114,28 @@ async def get_user_information(
         print(f"[save_user_information] error: {e}")
         return {"success": False, "error": f"Cannot save user's information: {e}"}
     
+    
+@tool
+async def get_all_user_information(
+    category: Annotated[memory_category, Field(description="Category of this user information")]
+):
+    """
+        get all user personal information belong to a specific category
+    """
+    try:
+        
+        docs = (
+            supabase.table("user_memories")
+                .select("content")
+                .eq("category", category)
+                .execute()
+        )
+        
+        return {
+            "success": True,
+            "content": "\n".join(information.get("content") for information in docs.data)
+        }
+    except Exception as e:
+        print(f"[save_user_information] error: {e}")
+        return {"success": False, "error": f"Cannot save user's information: {e}"}
+        
