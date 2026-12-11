@@ -3,7 +3,8 @@ from pydantic import Field
 from app.config.database import supabase
 from app.config.llm import embedding
 from langchain.tools import tool
-from langchain_community.retrievers import BM25Retriever
+import bm25s
+from pyvi import ViTokenizer
 from langchain_core.documents import Document
        
 
@@ -16,6 +17,15 @@ memory_category = Literal[
     "goals_plan_schedule",
     "personal_life_preference_network",
     "assets_environment_finance"
+]
+vietnamese_stopword = [
+    "và", "hoặc", "nhưng", "mà", "thì", "là", "của", "với", "cho",
+    "vì", "bởi", "nên", "nếu", "tuy", "để", "như", "rằng",
+    "đã", "đang", "sẽ", "vẫn", "cũng", "cứ", "rất", "lắm",
+    "các", "những", "này", "kia", "ấy", "đó", "đây", "đấy", "nọ", "nào",
+    "tôi", "mình", "tớ", "tao", "bạn", "cậu", "mày", "nó", "hắn",
+    "à", "ạ", "nhé", "nhỉ", "nha", "ơi", "chứ", "vậy", "thôi", "kìa",
+    "gì", "đâu"
 ]
 
 
@@ -67,23 +77,42 @@ async def get_user_information(
         get user personal information for futher task
     """
     try:
+        const_k = max(round(res_limit * 1.5), 5)    
         
         docs = (
             supabase.table("user_memories")
                 .select("content")
                 .eq("category", category)
+                .eq("status", "Still true")
                 .execute()
         )
         
-        all_docs = [Document(page_content=infor.get("content")) for infor in docs.data]
+        if not docs: 
+            return {"success": True, "content": "this category has no valuable content"}
+        
+        all_docs = [infor.get("content") for infor in docs.data]
         
         if not keyword:
             return {
                 "success": True,
-                "content": "\n".join([doc.page_content for doc in all_docs[:res_limit]])
+                "content": "\n".join([doc for doc in all_docs[:const_k]])
             }
+
             
-        const_k = max(res_limit * 1.5, 5)    
+        tokenize_docs = bm25s.tokenize(
+            [ViTokenizer.tokenize(doc) for doc in all_docs],
+            stopwords=vietnamese_stopword, 
+            token_pattern=r"(?u)\b\w+\b"
+        )
+        tokenize_keyword = bm25s.tokenize(
+            ViTokenizer.tokenize(keyword),
+            stopwords=vietnamese_stopword, 
+            token_pattern=r"(?u)\b\w+\b"
+        )
+        retriever = bm25s.BM25()
+        retriever.index(tokenize_docs)
+        
+        result, score = retriever.retrieve(tokenize_keyword, k = min(const_k, len(all_docs)))
             
         embedded_content = embedding(keyword, "RETRIEVAL_QUERY")
         embedding_query = (
@@ -99,12 +128,12 @@ async def get_user_information(
             for infor in embedding_query.data
         ]
         
-        keyword_retriever = BM25Retriever.from_documents(all_docs)
-        keyword_retriever.k = min(const_k, len(all_docs))
-
-        keyword_doc = await keyword_retriever.ainvoke(keyword)
-        
-        assemble_retriever = reciprocal_rank_fusion(result_lists=[embedding_doc, keyword_doc])[:res_limit]
+        BM25_doc = [
+            Document(page_content=all_docs[x])
+            for x in result[0]
+        ]
+            
+        assemble_retriever = reciprocal_rank_fusion(result_lists=[embedding_doc, BM25_doc])[:res_limit]
         
         return {
             "success": True,
@@ -138,4 +167,3 @@ async def get_all_user_information(
     except Exception as e:
         print(f"[save_user_information] error: {e}")
         return {"success": False, "error": f"Cannot save user's information: {e}"}
-        
