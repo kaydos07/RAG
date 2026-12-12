@@ -158,12 +158,47 @@ async def get_all_user_information(
             supabase.table("user_memories")
                 .select("content")
                 .eq("category", category)
+                .eq("status", "Still true")
+                .execute()
+        )
+                 
+        return {
+            "success": True,
+            "content": [{ 
+                "id": information.get("id"),
+                "information": information.get("content")
+                } for information in docs.data
+            ]
+        }
+    except Exception as e:
+        print(f"[save_user_information] error: {e}")
+        return {"success": False, "error": f"Cannot save user's information: {e}"}
+    
+@tool
+async def update_user_information(
+    id: Annotated[int, Field(description="target user information id")]
+):
+    """
+        update an user information
+        for example: Still true to Not true anymore
+        set Not true anymore making the information is not true anymore and will not be use as a reference
+    """
+    try:
+        
+        docs = await (
+            supabase.table("user_memories")
+                .update({"status": "Not true anymore"})
+                .eq("id", id)
                 .execute()
         )
         
         return {
             "success": True,
-            "content": "\n".join(information.get("content") for information in docs.data)
+            "content": {
+                "id": docs.data.get("id", ""),
+                "content": docs.data.get("content", ""),
+                "status": docs.data.get("status", "")
+            }
         }
     except Exception as e:
         print(f"[save_user_information] error: {e}")
