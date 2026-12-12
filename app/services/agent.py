@@ -7,9 +7,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import get_save_information_instruction, get_system_instruction
+from app.prompts.system import get_background_memory_task_instruction, get_system_instruction
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
-from app.tool.user import save_user_information
 from app.schemas.chats_schema import Approval
 
 
@@ -107,7 +106,7 @@ def init_agent():
         memory_agent = create_agent(
             model=llm,
             tools=[*MEMORY_TOOLS],
-            system_prompt=get_save_information_instruction(),
+            system_prompt=get_background_memory_task_instruction(),
             middleware=[
                 ModelCallLimitMiddleware(run_limit=5),
             ]

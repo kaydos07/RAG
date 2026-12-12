@@ -39,11 +39,11 @@ def get_system_instruction() -> str:
 """
 
 
-def get_save_information_instruction() -> str:
+def get_background_memory_task_instruction() -> str:
     _, current_time_str = _current_time_parts()
     return f"""
     You are a silent memory extraction worker.
-    Analyze the user's message and call `save_user_information` ONLY if it contains lasting personal facts about the user ("identity", "education and credentials", "skill and knowledge", "project and experience", "goals, plan and  schedule", "personal life, preference and nerwork", "assets, environment, and Finance").
+    Analyze the user's message and handle user's memory task related to personal facts about the user ("identity", "education and credentials", "skill and knowledge", "project and experience", "goals, plan and  schedule", "personal life, preference and nerwork", "assets, environment, and Finance").
     - Split multiple facts into separate tool calls (1 atomic fact per call).
     - Ignore pure questions, temporary commands, or casual greetings (do NOT call any tool).
     - Do not write conversational replies.
@@ -52,5 +52,5 @@ def get_save_information_instruction() -> str:
 
 
 system_instruction = get_system_instruction()
-save_information_instruction = get_save_information_instruction()
+background_memory_task_instruction = get_background_memory_task_instruction()
 
