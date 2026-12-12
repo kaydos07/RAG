@@ -91,8 +91,11 @@ async def insert_event(
     try:
         service = get_google_service("calendar", "v3")
         res = service.events().insert(**param).execute()
-        event = [formater(s) for s in res.get("items")]
-        return event
+        return {
+            "success": True,"message": 
+            "successfully add an event", 
+            "id":res.get("id", "")
+        }
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in create_event: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
