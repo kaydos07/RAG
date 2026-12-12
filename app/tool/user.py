@@ -123,6 +123,7 @@ async def get_user_information(
                 })
                 .execute()
         )
+        
         embedding_doc = [
             Document(page_content=infor.get("content")) 
             for infor in embedding_query.data
