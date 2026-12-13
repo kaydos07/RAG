@@ -10,6 +10,11 @@ from app.config.mcp_manager import mcp_manager
 from app.prompts.system import get_background_memory_task_instruction, get_system_instruction
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 from app.schemas.chats_schema import Approval
+from deepagents import create_deep_agent
+from langchain_stagehand import StagehandMiddleware
+from stagehand import Stagehand, local_browser
+from langchain.tools import tool
+
 
 
 SERVER_PROMPTS: dict[str, list[str]] = {
@@ -18,6 +23,7 @@ SERVER_PROMPTS: dict[str, list[str]] = {
 
 llm = None
 agent = None
+deep_agent = None
 memory_agent = None
 
 
@@ -82,8 +88,8 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
 
 
 #init model
-def init_agent():
-    global llm, agent, memory_agent
+async def init_agent():
+    global llm, agent, memory_agent, deep_agent
     llm = create_llm()
     try: 
         agent = create_agent(
@@ -110,6 +116,14 @@ def init_agent():
             middleware=[
                 ModelCallLimitMiddleware(run_limit=5),
             ]
+        )
+        browser = await local_browser.launch(
+            headless=False
+        )
+        stagehand = await Stagehand.create(browser=browser)
+        deep_agent = create_deep_agent(
+            model=llm,
+            middleware=[StagehandMiddleware(stagehand=stagehand)]
         )
         return agent
     except Exception as e:
@@ -141,6 +155,8 @@ async def human_in_the_loop(response: dict, thread_id: str):
         "thread_id": thread_id,
     }
 
+
+
 # resolving a chat request
 async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
     tid = thread_id or str(uuid.uuid4())
@@ -171,6 +187,18 @@ async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     )
     return await human_in_the_loop(result, thread_id)
 
+async def browser_AI(content: str, thread_id: str):
+    result = await agent.ainvoke({
+        "messages": [{
+            "role": "user",
+            "content": (
+                "On opentable.com, find a table for two in San Francisco this Friday "
+                "at 7 PM. Stop before confirming, and report the restaurant, time, and booking link."
+            ),
+        }]
+    })
+    return await human_in_the_loop(result, thread_id)
+
 
 # seperate ai function for background task about saving user's information
 async def save_user_information_ai(content: str):
@@ -181,3 +209,27 @@ async def save_user_information_ai(content: str):
         )
     except Exception as e:
         print(f"[save_user_information_ai] Error: {e}")
+
+@tool
+async def browse_web(instruction) -> str:
+    """
+        Implementing browser work such as booking room, movie,..
+    """
+    if deep_agent is None:
+        return "Browser agent chưa được khởi tạo."
+
+    result = await deep_agent.ainvoke(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        f"{instruction}\n\n"
+                        "Stop before clicking any final confirmation or payment button. "
+                        "Report the selected details and current booking link."
+                    ),
+                }
+            ]
+        }
+    )
+    return _normalize_content(result["messages"][-1].content)

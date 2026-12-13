@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         await mcp_manager.connect()
-        init_agent()
+        await init_agent()
         print(f"[MCP] Loaded tools: {[t.name for t in mcp_manager.lc_tools]}")
         yield
     finally:
