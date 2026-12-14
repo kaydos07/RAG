@@ -1,4 +1,3 @@
-from urllib import response
 import uuid
 from typing import Any
 from langchain.agents import create_agent
@@ -192,8 +191,7 @@ async def browser_AI(content: str, thread_id: str):
         "messages": [{
             "role": "user",
             "content": (
-                "On opentable.com, find a table for two in San Francisco this Friday "
-                "at 7 PM. Stop before confirming, and report the restaurant, time, and booking link."
+                content
             ),
         }]
     })
@@ -210,8 +208,7 @@ async def save_user_information_ai(content: str):
     except Exception as e:
         print(f"[save_user_information_ai] Error: {e}")
 
-@tool
-async def browse_web(instruction) -> str:
+async def browse_web(instruction: str, thread_id: str) -> str:
     """
         Implementing browser work such as booking room, movie,..
     """
@@ -230,6 +227,9 @@ async def browse_web(instruction) -> str:
                     ),
                 }
             ]
-        }
+        },
+        version="v2",
+        config=[{"configurable": {"thread_id": thread_id}}],
+        checkpointer=InMemorySaver()
     )
     return _normalize_content(result["messages"][-1].content)
