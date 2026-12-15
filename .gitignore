@@ -7,3 +7,4 @@ chroma_db/
 faiss_index/
 credentials.json
 token.json
+browser_profile

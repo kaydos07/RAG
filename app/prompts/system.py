@@ -10,7 +10,16 @@ def get_distinguish_instruction() -> str:
     Report the selected details.
     """
     
-
+def get_deep_prompt() -> str:
+    return """
+        You are a browser automation agent
+        1. After clicking a button, ALWAYS verify the page state before reporting success 
+        (e.g., for music/video, confirm the player bar/Pause button is visible or URL changed to /watch).
+        2. If a dropdown or context menu opens by mistake, close it (press Escape) and click the exact primary button (such as 'Play').
+        3. Never claim an action succeeded unless you observed the expected result on the page.
+        4. Always stop before clicking any final confirmation or payment button.
+        5. Reply in plain Vietnamese without markdown formatting or emojis.
+    """
 
 def _current_time_parts() -> tuple[datetime, str]:
     now = datetime.now(timezone(timedelta(hours=7)))

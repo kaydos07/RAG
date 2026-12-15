@@ -6,14 +6,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import get_background_memory_task_instruction, get_system_instruction, get_distinguish_instruction
+from app.prompts.system import get_background_memory_task_instruction, get_system_instruction, get_distinguish_instruction, get_deep_prompt
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 from app.schemas.chats_schema import Approval, Distinguish
 from deepagents import create_deep_agent
 from langchain_stagehand import StagehandMiddleware
 from stagehand import Stagehand, local_browser
-
-
+import traceback
+from pathlib import Path
 
 SERVER_PROMPTS: dict[str, list[str]] = {
     "gmail": ["email_guidance"],
@@ -116,22 +116,24 @@ async def init_agent():
                 ModelCallLimitMiddleware(run_limit=5),
             ]
         )
+        profile_dir = Path("browser_profile").resolve()
         browser = await local_browser.launch(
             headless=False,
-            user_data_dir="./browser_profile"
+            user_data_dir=str(profile_dir)
         )
         stagehand = await Stagehand.create(browser=browser)
         deep_agent = create_deep_agent(
             model=llm,
+            system_prompt=get_deep_prompt(),
             middleware=[
                 StagehandMiddleware(stagehand=stagehand),   
-                ModelCallLimitMiddleware(run_limit=8)
+                ModelCallLimitMiddleware(run_limit=15)
             ],
             checkpointer=InMemorySaver()
         )
-        return agent
     except Exception as e:
-        print(f"[init_agent] Error: {e}")
+        print(f"[init_agent] Error ({type(e).__name__}): {e!r}")
+        traceback.print_exc()
 
 
 async def human_in_the_loop(response: dict, thread_id: str): 
@@ -163,18 +165,16 @@ async def distinguish_AI(content: str) -> dict:
     agent = llm.with_structured_output(Distinguish)
     try: 
         result = await agent.ainvoke(
-            {
-                "messages": [
+            [
                     {
                         "role": "system",
                         "content": get_distinguish_instruction()
                     },
                     {
-                        "role": "system",
+                        "role": "user",
                         "content": content
                     }
                 ]
-            }
         )
         return result
     except Exception as e:
@@ -197,7 +197,7 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
 
 async def browser_AI(content: str, thread_id: str) -> str:
     if deep_agent is None:
-        return {"success": False, "message": "Browser agent chưa được khởi tạo."}
+        return {"success": False, "message": "deep_agent is not created"}
 
     tid = thread_id or str(uuid.uuid4())
 
@@ -215,7 +215,8 @@ async def browser_AI(content: str, thread_id: str) -> str:
         version="v2",
         config={"configurable": {"thread_id": tid}}
     )   
-    return await human_in_the_loop(result, thread_id)
+    print(result)
+    return await human_in_the_loop(result, tid)
 
 async def close_browser():
     global browser

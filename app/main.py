@@ -12,7 +12,7 @@ async def lifespan(app: FastAPI):
         print(f"[MCP] Loaded tools: {[t.name for t in mcp_manager.lc_tools]}")
         yield
     finally:
-        close_browser()
+        await close_browser()
         await mcp_manager.disconnect()
 
 client = FastAPI(lifespan=lifespan)
