@@ -1,6 +1,5 @@
 import sys
 from contextlib import AsyncExitStack
-from mcp.client.stdio import stdio_client
 from langchain.mcp import MCPAdapter
 from langchain.tools import BaseTool
 

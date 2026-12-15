@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 class ChatRequest(BaseModel):
@@ -9,3 +11,5 @@ class Approval(BaseModel):
     type: str
     message: str = None
     
+class Distinguish(BaseModel):
+    model: Literal["invoke", "browser"]

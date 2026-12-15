@@ -1,9 +1,19 @@
 from datetime import datetime, timedelta, timezone
 
 
+def get_distinguish_instruction() -> str:
+    return f"""
+    Your only job is to determine if my request need to browse web to perform action or using MCP. 
+    If the request need to open, browse or manipulate website: return the value "browser"
+    If the request can be done with tool, mcp tool (such as work related to email, calendar, reminder, chat) or your own knowledge: return the value "invoke"
+    """
+    
+
+
 def _current_time_parts() -> tuple[datetime, str]:
     now = datetime.now(timezone(timedelta(hours=7)))
     return now, now.strftime("%A, %Y-%m-%d %H:%M:%S+07:00")
+
 
 
 def get_system_instruction() -> str:

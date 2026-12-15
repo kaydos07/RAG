@@ -6,13 +6,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import get_background_memory_task_instruction, get_system_instruction
+from app.prompts.system import get_background_memory_task_instruction, get_system_instruction, get_distinguish_instruction
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
-from app.schemas.chats_schema import Approval
+from app.schemas.chats_schema import Approval, Distinguish
 from deepagents import create_deep_agent
 from langchain_stagehand import StagehandMiddleware
 from stagehand import Stagehand, local_browser
-from langchain.tools import tool
 
 
 
@@ -154,6 +153,26 @@ async def human_in_the_loop(response: dict, thread_id: str):
         "thread_id": thread_id,
     }
 
+async def distinguish_AI(content: str) -> dict:
+    agent = llm.with_structured_output(Distinguish)
+    try: 
+        result = await agent.ainvoke(
+            {
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": get_distinguish_instruction()
+                    },
+                    {
+                        "role": "system",
+                        "content": content
+                    }
+                ]
+            }
+        )
+        return result
+    except Exception as e:
+        print(f"[invoke_AI] Error: {e}")
 
 
 # resolving a chat request
@@ -163,52 +182,15 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
         result = await agent.ainvoke(
             {"messages": [{"role": "user", "content": content}]},
             config={"configurable": {"thread_id": tid}},
-            version="v2"
+            version="v2",
+            checkpointer=InMemorySaver()
         )
         return await human_in_the_loop(result, tid)
     except Exception as e:
         print(f"[invoke_AI] Error: {e}")
 
 
-async def resume_AI(content: list[Approval], thread_id: str) -> dict:
-    if agent is None:
-        raise RuntimeError("Agent is not initialized")
-    
-    resume_payload = {
-        approve.interrupt_id: approve.model_dump(exclude={"interrupt_id"}, exclude_none=True) 
-        for approve in content
-    }
-    
-    result = await agent.ainvoke(
-        Command(resume=resume_payload),
-        config={"configurable": {"thread_id": thread_id}},
-        version="v2"
-    )
-    return await human_in_the_loop(result, thread_id)
-
-async def browser_AI(content: str, thread_id: str):
-    result = await agent.ainvoke({
-        "messages": [{
-            "role": "user",
-            "content": (
-                content
-            ),
-        }]
-    })
-    return await human_in_the_loop(result, thread_id)
-
-
-# seperate ai function for background task about saving user's information
-async def save_user_information_ai(content: str):
-    try: 
-        await memory_agent.ainvoke(
-            {"messages": [{"role": "user", "content": content}]},
-            version="v2"
-        )
-    except Exception as e:
-        print(f"[save_user_information_ai] Error: {e}")
-
-async def browse_web(instruction: str, thread_id: str) -> str:
+async def browser_AI(content: str, thread_id: str) -> str:
     """
         Implementing browser work such as booking room, movie,..
     """
@@ -221,7 +203,7 @@ async def browse_web(instruction: str, thread_id: str) -> str:
                 {
                     "role": "user",
                     "content": (
-                        f"{instruction}\n\n"
+                        f"{content}\n\n"
                         "Stop before clicking any final confirmation or payment button. "
                         "Report the selected details and current booking link."
                     ),
@@ -233,3 +215,40 @@ async def browse_web(instruction: str, thread_id: str) -> str:
         checkpointer=InMemorySaver()
     )
     return _normalize_content(result["messages"][-1].content)
+
+async def resume_AI(content: list[Approval], thread_id: str) -> dict:
+    if agent is None:
+        raise RuntimeError("Agent is not initialized")
+         
+    resume_payload = {
+        approve.interrupt_id: approve.model_dump(exclude={"interrupt_id"}, exclude_none=True) 
+        for approve in content
+    }
+    
+    if await deep_agent.aget_state({"configurable": {"thread_id": thread_id}}).interrupts:
+        result = await deep_agent.ainvoke(
+                Command(resume=resume_payload),
+                config={"configurable": {"thread_id": thread_id}},
+                version="v2"
+            )
+    else:
+        result = await agent.ainvoke(
+            Command(resume=resume_payload),
+            config={"configurable": {"thread_id": thread_id}},
+            version="v2"
+        )
+    return await human_in_the_loop(result, thread_id)
+
+
+
+
+# seperate ai function for background task about saving user's information
+async def save_user_information_ai(content: str):
+    try: 
+        await memory_agent.ainvoke(
+            {"messages": [{"role": "user", "content": content}]},
+            version="v2"
+        )
+    except Exception as e:
+        print(f"[save_user_information_ai] Error: {e}")
+

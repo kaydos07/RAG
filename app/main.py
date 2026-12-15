@@ -1,6 +1,6 @@
 from fastapi import FastAPI, BackgroundTasks
 from app.schemas.chats_schema import ChatRequest, Approval
-from .services.agent import init_agent, invoke_AI, resume_AI, save_user_information_ai
+from .services.agent import init_agent, invoke_AI, resume_AI, save_user_information_ai, browser_AI, distinguish_AI
 from .config.mcp_manager import mcp_manager
 from contextlib import asynccontextmanager
 
@@ -20,7 +20,16 @@ client = FastAPI(lifespan=lifespan)
 
 @client.post("/AI")
 async def answer(req: ChatRequest, background_task: BackgroundTasks):
-    response = await invoke_AI(req.content, thread_id=req.thread_id)
+    response = await distinguish_AI(req.content)
+    if response.model == "invoke":
+        response = await invoke_AI(req.content, req.thread_id)
+    elif response.model == "browser":
+        response = await browser_AI(req.content, req.thread_id)
+    else: 
+        return {
+            "success": False,
+            "Message": "Error, I can not fullfil your request, Master"
+        }
     background_task.add_task(save_user_information_ai, req.content)
     return response 
 
