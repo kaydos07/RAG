@@ -22,6 +22,7 @@ SERVER_PROMPTS: dict[str, list[str]] = {
 llm = None
 agent = None
 deep_agent = None
+browser = None
 memory_agent = None
 
 
@@ -87,7 +88,7 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
 
 #init model
 async def init_agent():
-    global llm, agent, memory_agent, deep_agent
+    global llm, agent, memory_agent, deep_agent, browser
     llm = create_llm()
     try: 
         agent = create_agent(
@@ -195,9 +196,6 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
 
 
 async def browser_AI(content: str, thread_id: str) -> str:
-    """
-        Implementing browser work such as booking room, movie,..
-    """
     if deep_agent is None:
         return {"success": False, "message": "Browser agent chưa được khởi tạo."}
 
@@ -218,6 +216,14 @@ async def browser_AI(content: str, thread_id: str) -> str:
         config={"configurable": {"thread_id": tid}}
     )   
     return await human_in_the_loop(result, thread_id)
+
+async def close_browser():
+    global browser
+    if browser:
+        try:
+            await browser.close()
+        except Exception as e:
+            print(f"[close_agent] Browser close error: {e}")
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     if agent is None:
