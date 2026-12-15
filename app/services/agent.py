@@ -37,7 +37,7 @@ def _normalize_content(content: Any) -> str:
                 if block.get("type") == "text" or ("text" in block and "type" not in block):
                     parts.append(str(block.get("text", "")))
         return "".join(parts)
-    return content or " " 
+    return str(content) if content is not None else "" 
 
 
     # inject specific prompt base on user request
@@ -116,12 +116,17 @@ async def init_agent():
             ]
         )
         browser = await local_browser.launch(
-            headless=False
+            headless=False,
+            user_data_dir="./browser_profile"
         )
         stagehand = await Stagehand.create(browser=browser)
         deep_agent = create_deep_agent(
             model=llm,
-            middleware=[StagehandMiddleware(stagehand=stagehand)]
+            middleware=[
+                StagehandMiddleware(stagehand=stagehand),   
+                ModelCallLimitMiddleware(run_limit=8)
+            ],
+            checkpointer=InMemorySaver()
         )
         return agent
     except Exception as e:
@@ -182,8 +187,7 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
         result = await agent.ainvoke(
             {"messages": [{"role": "user", "content": content}]},
             config={"configurable": {"thread_id": tid}},
-            version="v2",
-            checkpointer=InMemorySaver()
+            version="v2"
         )
         return await human_in_the_loop(result, tid)
     except Exception as e:
@@ -195,7 +199,9 @@ async def browser_AI(content: str, thread_id: str) -> str:
         Implementing browser work such as booking room, movie,..
     """
     if deep_agent is None:
-        return "Browser agent chưa được khởi tạo."
+        return {"success": False, "message": "Browser agent chưa được khởi tạo."}
+
+    tid = thread_id or str(uuid.uuid4())
 
     result = await deep_agent.ainvoke(
         {
@@ -204,17 +210,14 @@ async def browser_AI(content: str, thread_id: str) -> str:
                     "role": "user",
                     "content": (
                         f"{content}\n\n"
-                        "Stop before clicking any final confirmation or payment button. "
-                        "Report the selected details and current booking link."
                     ),
                 }
             ]
         },
         version="v2",
-        config=[{"configurable": {"thread_id": thread_id}}],
-        checkpointer=InMemorySaver()
-    )
-    return _normalize_content(result["messages"][-1].content)
+        config={"configurable": {"thread_id": tid}}
+    )   
+    return await human_in_the_loop(result, thread_id)
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     if agent is None:

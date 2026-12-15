@@ -6,6 +6,8 @@ def get_distinguish_instruction() -> str:
     Your only job is to determine if my request need to browse web to perform action or using MCP. 
     If the request need to open, browse or manipulate website: return the value "browser"
     If the request can be done with tool, mcp tool (such as work related to email, calendar, reminder, chat) or your own knowledge: return the value "invoke"
+    Stop before clicking any final confirmation or payment button. 
+    Report the selected details.
     """
     
 
