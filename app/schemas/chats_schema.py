@@ -11,6 +11,3 @@ class Approval(BaseModel):
     interrupt_id: str
     type: str
     message: str = None
-    
-class Distinguish(BaseModel):
-    model: Literal["invoke", "browser"]

@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
-from deepagents import create_deep_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware, 
     ModelRequest, 
@@ -25,10 +24,8 @@ from app.config.mcp_manager import mcp_manager
 from app.prompts.system import (
     get_background_memory_task_instruction, 
     get_system_instruction, 
-    get_distinguish_instruction, 
-    get_deep_prompt
 )
-from app.schemas.chats_schema import Approval, Distinguish
+from app.schemas.chats_schema import Approval
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 
 
@@ -39,8 +36,6 @@ SERVER_PROMPTS: dict[str, list[str]] = {
 max_content = 2000
 llm = None
 agent = None
-deep_agent = None
-browser = None
 memory_agent = None
 
 
@@ -145,22 +140,6 @@ async def init_agent():
                 ModelCallLimitMiddleware(run_limit=5),
             ]
         )
-        profile_dir = Path("browser_profile").resolve()
-        browser = await local_browser.launch(
-            headless=False,
-            user_data_dir=str(profile_dir)
-        )
-        stagehand = await Stagehand.create(browser=browser)
-        deep_agent = create_deep_agent(
-            model=llm,
-            system_prompt=get_deep_prompt(),
-            middleware=[
-                tool_request_formatter,
-                StagehandMiddleware(stagehand=stagehand),   
-                ModelCallLimitMiddleware(run_limit=8)
-            ],
-            checkpointer=InMemorySaver()
-        )
     except Exception as e:
         print(f"[init_agent] Error ({type(e).__name__}): {e!r}")
         traceback.print_exc()
@@ -191,25 +170,6 @@ async def human_in_the_loop(response: dict, thread_id: str):
         "thread_id": thread_id,
     }
 
-async def distinguish_AI(content: str) -> dict:
-    agent = llm.with_structured_output(Distinguish)
-    try: 
-        result = await agent.ainvoke(
-            [
-                    {
-                        "role": "system",
-                        "content": get_distinguish_instruction()
-                    },
-                    {
-                        "role": "user",
-                        "content": content
-                    }
-                ]
-        )
-        return result
-    except Exception as e:
-        print(f"[invoke_AI] Error: {e}")
-
 
 # resolving a chat request
 async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
@@ -224,40 +184,6 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
     except Exception as e:
         print(f"[invoke_AI] Error: {e}")
 
-
-async def browser_AI(content: str, thread_id: str) -> str:
-    if deep_agent is None:
-        return {"success": False, "message": "deep_agent is not created"}
-    print("using browser")
-    tid = thread_id or str(uuid.uuid4())
-
-    result = await deep_agent.ainvoke(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": (
-                        f"{content}\n\n"
-                    ),
-                }
-            ]
-        },
-        version="v2",
-        config={"configurable": {"thread_id": tid}}
-    )
-    
-    print(result)
-    
-    return await human_in_the_loop(result, tid)
-
-async def close_browser():
-    global browser
-    if browser:
-        try:
-            await browser.close()
-        except Exception as e:
-            print(f"[close_agent] Browser close error: {e}")
-
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     if agent is None:
         raise RuntimeError("Agent is not initialized")
@@ -267,21 +193,12 @@ async def resume_AI(content: list[Approval], thread_id: str) -> dict:
         for approve in content
     }
     
-    if await deep_agent.aget_state({"configurable": {"thread_id": thread_id}}).interrupts:
-        result = await deep_agent.ainvoke(
-                Command(resume=resume_payload),
-                config={"configurable": {"thread_id": thread_id}},
-                version="v2"
-            )
-    else:
-        result = await agent.ainvoke(
-            Command(resume=resume_payload),
-            config={"configurable": {"thread_id": thread_id}},
-            version="v2"
-        )
+    result = await agent.ainvoke(
+        Command(resume=resume_payload),
+        config={"configurable": {"thread_id": thread_id}},
+        version="v2"
+    )
     return await human_in_the_loop(result, thread_id)
-
-
 
 
 # seperate ai function for background task about saving user's information

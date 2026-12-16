@@ -10,9 +10,6 @@ from .services.agent import (
     invoke_AI, 
     resume_AI, 
     save_user_information_ai, 
-    browser_AI, 
-    distinguish_AI, 
-    close_browser
 )
 
 @asynccontextmanager
@@ -23,7 +20,6 @@ async def lifespan(app: FastAPI):
         print(f"[MCP] Loaded tools: {[t.name for t in mcp_manager.lc_tools]}")
         yield
     finally:
-        await close_browser()
         await mcp_manager.disconnect()
 
 client = FastAPI(lifespan=lifespan)
@@ -32,16 +28,7 @@ client = FastAPI(lifespan=lifespan)
 
 @client.post("/AI")
 async def answer(req: ChatRequest, background_task: BackgroundTasks):
-    response = await distinguish_AI(req.content)
-    if response.model == "invoke":
-        response = await invoke_AI(req.content, req.thread_id)
-    elif response.model == "browser":
-        response = await browser_AI(req.content, req.thread_id)
-    else: 
-        return {
-            "success": False,
-            "Message": "Error, I can not fullfil your request, Master"
-        }
+    response = await invoke_AI(req.content, req.thread_id)
     background_task.add_task(save_user_information_ai, req.content)
     return response 
 
