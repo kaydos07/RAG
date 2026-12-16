@@ -1,24 +1,35 @@
-import uuid
-from typing import Any
 import traceback
-from pathlib import Path
+import uuid
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelCallLimitMiddleware, ModelRequest, dynamic_prompt, HumanInTheLoopMiddleware, wrap_tool_call
+from deepagents import create_deep_agent
+from langchain.agents.middleware import (
+    ModelCallLimitMiddleware, 
+    ModelRequest, 
+    dynamic_prompt, 
+    HumanInTheLoopMiddleware, 
+    wrap_tool_call
+)
 from langchain.messages import ToolMessage
 from langchain.tools.tool_node import ToolCallRequest
+from langchain_stagehand import StagehandMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from deepagents import create_deep_agent
-from langchain_stagehand import StagehandMiddleware
 from stagehand import Stagehand, local_browser
 
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import get_background_memory_task_instruction, get_system_instruction, get_distinguish_instruction, get_deep_prompt
-from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
+from app.prompts.system import (
+    get_background_memory_task_instruction, 
+    get_system_instruction, 
+    get_distinguish_instruction, 
+    get_deep_prompt
+)
 from app.schemas.chats_schema import Approval, Distinguish
+from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 
 
 SERVER_PROMPTS: dict[str, list[str]] = {

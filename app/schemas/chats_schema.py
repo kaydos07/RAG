@@ -2,6 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+
 class ChatRequest(BaseModel):
     content: str
     thread_id: str | None = None

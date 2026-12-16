@@ -1,9 +1,11 @@
 from typing import Annotated
-from pydantic import Field
-from app.config.database import supabase
-from app.utils.text_splitter import split_content
-from app.config.llm import embedding
+
 from langchain.tools import tool
+from pydantic import Field
+
+from app.config.database import supabase
+from app.config.llm import embedding
+from app.utils.text_splitter import split_content
 
 @tool
 def save_event(
@@ -37,7 +39,7 @@ def save_event(
                 "embedding_vector": embedded_child
             })
         try: 
-            child_data_exec = (
+            (
                 supabase.table("child_chunk_memory")
                 .insert(child_collection)
                 .execute()

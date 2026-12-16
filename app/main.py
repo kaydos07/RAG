@@ -1,8 +1,19 @@
-from fastapi import FastAPI, BackgroundTasks
-from app.schemas.chats_schema import ChatRequest, Approval
-from .services.agent import init_agent, invoke_AI, resume_AI, save_user_information_ai, browser_AI, distinguish_AI, close_browser
-from .config.mcp_manager import mcp_manager
 from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, BackgroundTasks
+
+from app.schemas.chats_schema import ChatRequest, Approval
+
+from .config.mcp_manager import mcp_manager
+from .services.agent import (
+    init_agent, 
+    invoke_AI, 
+    resume_AI, 
+    save_user_information_ai, 
+    browser_AI, 
+    distinguish_AI, 
+    close_browser
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

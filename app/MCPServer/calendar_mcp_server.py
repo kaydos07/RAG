@@ -1,8 +1,10 @@
-from mcp.server.mcpserver import MCPServer
 import sys
-from googleapiclient.errors import HttpError
 from typing import Annotated
+
+from googleapiclient.errors import HttpError
+from mcp.server.mcpserver import MCPServer
 from pydantic import Field
+
 from app.services.google_auth_service import get_google_service
 
 mcp = MCPServer("calendar MCP server")   #V3
@@ -195,7 +197,7 @@ async def delete_event(
     }
     try:
         service = get_google_service("calendar", "v3")
-        res = service.events().delete(**param).execute()
+        service.events().delete(**param).execute()
         return {"success": True, "message": "successfully delete event"}
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in delete_event: {e}", file=sys.stderr)

@@ -1,6 +1,7 @@
-import os
-from .settings import settings
 from supabase import create_client, Client
+
+from .settings import settings
+
 
 
 url: str = settings.SUPABASE_URL

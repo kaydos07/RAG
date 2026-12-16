@@ -1,5 +1,6 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+
 def split_content(content: str, chunk_size: int):
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,

@@ -1,13 +1,15 @@
 import re
-from mcp.server.mcpserver import MCPServer
 import sys
 from base64 import urlsafe_b64encode, urlsafe_b64decode
-from googleapiclient.errors import HttpError
-from typing import Annotated
-from pydantic import Field
 from email.message import EmailMessage
-from app.services.google_auth_service import get_google_service
+from typing import Annotated
+
 import markdown2
+from googleapiclient.errors import HttpError
+from mcp.server.mcpserver import MCPServer
+from pydantic import Field
+
+from app.services.google_auth_service import get_google_service
 
 mcp = MCPServer("email MCP server")  
 

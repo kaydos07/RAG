@@ -1,11 +1,13 @@
 from typing import Annotated, Literal
+
+import bm25s
+from langchain.tools import tool
+from langchain_core.documents import Document
 from pydantic import Field
+from pyvi import ViTokenizer
+
 from app.config.database import supabase
 from app.config.llm import embedding
-from langchain.tools import tool
-import bm25s
-from pyvi import ViTokenizer
-from langchain_core.documents import Document
        
 
 
@@ -38,7 +40,7 @@ def save_user_information(
     
     try:
         embedded_content = embedding(information, "RETRIEVAL_DOCUMENT")
-        parent_data_exec = (
+        (
             supabase.table("user_memories")
             .insert({
                 "category": category,
