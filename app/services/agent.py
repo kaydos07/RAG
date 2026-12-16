@@ -1,23 +1,16 @@
-import traceback
+import logging
 import uuid
-from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware, 
     ModelRequest, 
-    dynamic_prompt, 
     HumanInTheLoopMiddleware, 
-    wrap_tool_call
+    dynamic_prompt, 
 )
-from langchain.messages import ToolMessage
-from langchain.tools.tool_node import ToolCallRequest
-from langchain_stagehand import StagehandMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from stagehand import Stagehand, local_browser
 
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
@@ -28,6 +21,7 @@ from app.prompts.system import (
 from app.schemas.chats_schema import Approval
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 
+logger = logging.getLogger(__name__)
 
 SERVER_PROMPTS: dict[str, list[str]] = {
     "gmail": ["email_guidance"],
@@ -98,51 +92,36 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
         return base_prompt
     return base_prompt + "\n" + "\n".join(extra_prompts)
 
-@wrap_tool_call 
-async def tool_request_formatter(request: ToolCallRequest, handler: Callable[[ToolCallRequest], ToolMessage]):
-    message = await handler(request)
-    try:
-        if request[0]["name"] == "snapshot" and len(message.content) > max_content: 
-            return message.model_copy(update={"content": message.content[:max_content]})
-        else:
-            return message
-    except Exception as e:
-        print(f"[tool_request_formatter Middleware] Error: {e}")
-
-
 #init model
 async def init_agent():
-    global llm, agent, memory_agent, deep_agent, browser
+    global llm, agent, memory_agent
     llm = create_llm()
-    try: 
-        agent = create_agent(
-            model=llm,
-            tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
-            middleware=[
-                dynamic_mcp_prompt, 
-                ModelCallLimitMiddleware(run_limit=8),
-                HumanInTheLoopMiddleware(
-                    interrupt_on={
-                        "send_draft": {
-                            "allowed_decisions": ["approve", "reject"], 
-                            "description":"send email execution require approval" 
-                        }
-                    },
-                    interrupt_mode="per_call"    
-                )],
-            checkpointer=InMemorySaver(),
-        )
-        memory_agent = create_agent(
-            model=llm,
-            tools=[*MEMORY_TOOLS],
-            system_prompt=get_background_memory_task_instruction(),
-            middleware=[
-                ModelCallLimitMiddleware(run_limit=5),
-            ]
-        )
-    except Exception as e:
-        print(f"[init_agent] Error ({type(e).__name__}): {e!r}")
-        traceback.print_exc()
+    agent = create_agent(
+        model=llm,
+        tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
+        middleware=[
+            dynamic_mcp_prompt,
+            ModelCallLimitMiddleware(run_limit=8),
+            HumanInTheLoopMiddleware(
+                interrupt_on={
+                    "send_draft": {
+                        "allowed_decisions": ["approve", "reject"],
+                        "description": "send email execution require approval",
+                    }
+                },
+                interrupt_mode="per_call",
+            ),
+        ],
+        checkpointer=InMemorySaver(),
+    )
+    memory_agent = create_agent(
+        model=llm,
+        tools=[*MEMORY_TOOLS],
+        system_prompt=get_background_memory_task_instruction(),
+        middleware=[
+            ModelCallLimitMiddleware(run_limit=5),
+        ],
+    )
 
 
 async def human_in_the_loop(response: dict, thread_id: str): 
@@ -173,41 +152,58 @@ async def human_in_the_loop(response: dict, thread_id: str):
 
 # resolving a chat request
 async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
+    if agent is None:
+        raise RuntimeError("Agent is not initialized")
+
     tid = thread_id or str(uuid.uuid4())
-    try: 
-        result = await agent.ainvoke(
-            {"messages": [{"role": "user", "content": content}]},
-            config={"configurable": {"thread_id": tid}},
-            version="v2"
-        )
-        return await human_in_the_loop(result, tid)
-    except Exception as e:
-        print(f"[invoke_AI] Error: {e}")
+    result = await agent.ainvoke(
+        {"messages": [{"role": "user", "content": content}]},
+        config={"configurable": {"thread_id": tid}},
+        version="v2",
+    )
+    return await human_in_the_loop(result, tid)
+
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     if agent is None:
         raise RuntimeError("Agent is not initialized")
-         
+    if not thread_id or not thread_id.strip():
+        raise RuntimeError("thread_id must not be empty")
+    if not content:
+        raise RuntimeError("Approval list must not be empty")
+
+    state = await agent.aget_state({"configurable": {"thread_id": thread_id}})
+    pending_interrupts = getattr(state, "interrupts", None) or ()
+    if not pending_interrupts:
+        raise ValueError(
+            f"Thread '{thread_id}' does not exist or has no pending approval interrupt."
+        )
+
     resume_payload = {
-        approve.interrupt_id: approve.model_dump(exclude={"interrupt_id"}, exclude_none=True) 
+        approve.interrupt_id: approve.model_dump(exclude_none=True)
         for approve in content
     }
-    
+
     result = await agent.ainvoke(
         Command(resume=resume_payload),
         config={"configurable": {"thread_id": thread_id}},
-        version="v2"
+        version="v2",
     )
     return await human_in_the_loop(result, thread_id)
 
 
 # seperate ai function for background task about saving user's information
 async def save_user_information_ai(content: str):
-    try: 
+    if memory_agent is None:
+        logger.error("[save_user_information_ai] memory_agent is not initialized")
+        return
+
+    try:
         await memory_agent.ainvoke(
             {"messages": [{"role": "user", "content": content}]},
-            version="v2"
+            version="v2",
         )
-    except Exception as e:
-        print(f"[save_user_information_ai] Error: {e}")
+        logger.info("[save_user_information_ai] memory_agent save information")
+    except Exception:
+        logger.exception("[save_user_information_ai] Failed to save user information")
 

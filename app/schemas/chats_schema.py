@@ -1,5 +1,3 @@
-from typing import Literal
-
 from pydantic import BaseModel
 
 
@@ -8,6 +6,5 @@ class ChatRequest(BaseModel):
     thread_id: str | None = None
 
 class Approval(BaseModel):
-    interrupt_id: str
     type: str
     message: str = None

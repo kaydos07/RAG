@@ -1,8 +1,11 @@
+import logging
 import sys
 from contextlib import AsyncExitStack
 
 from langchain.mcp import MCPAdapter
 from langchain.tools import BaseTool
+
+logger = logging.getLogger(__name__)
 
 
 class MCPManager:
@@ -35,11 +38,8 @@ class MCPManager:
 
     async def connect(self):
         for server_name, params in self.server_configs.items():
-            try:
-                await self._connect_one(server_name, params)
-                print(f"[MCP] Connected: {server_name}")
-            except Exception as e:
-                print(f"[MCP] Failed to connect '{server_name}': {e}")
+            await self._connect_one(server_name, params)
+            logger.info("[MCP] Connected: %s", server_name)
 
     async def _connect_one(self, server_name: str, config: dict):
         adapter = await self.exit_stack.enter_async_context(MCPAdapter(config))
@@ -53,20 +53,17 @@ class MCPManager:
         self.lc_tools.extend(tools)
 
         # 2. Nạp danh sách Prompts và preload prompt không có tham số bắt buộc
-        try:
-            prompts = await adapter.client.list_prompts()
-            for p in prompts:
-                has_req = any(arg.required for arg in (p.arguments or []))
-                if not has_req:
-                    res = await adapter.client.get_prompt(p.name)
-                    text = "\n".join(
-                        m.content.text
-                        for m in res.messages
-                        if getattr(m.content, "type", None) == "text"
-                    )
-                    self.prompt_cache[p.name] = text
-        except Exception as e:
-            print(f"[MCP] Server '{server_name}' prompts skipped: {e}")
+        prompts = await adapter.client.list_prompts()
+        for p in prompts:
+            has_req = any(arg.required for arg in (p.arguments or []))
+            if not has_req:
+                res = await adapter.client.get_prompt(p.name)
+                text = "\n".join(
+                    m.content.text
+                    for m in res.messages
+                    if getattr(m.content, "type", None) == "text"
+                )
+                self.prompt_cache[p.name] = text
 
     async def get_prompt(self, name: str, arguments: dict[str, str] | None = None) -> str:
         session = self.prompt_to_session.get(name)

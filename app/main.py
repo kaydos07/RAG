@@ -1,8 +1,9 @@
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, HTTPException
 
-from app.schemas.chats_schema import ChatRequest, Approval
+from app.schemas.chats_schema import Approval, ChatRequest
 
 from .config.mcp_manager import mcp_manager
 from .services.agent import (
@@ -12,28 +13,36 @@ from .services.agent import (
     save_user_information_ai, 
 )
 
+logger = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         await mcp_manager.connect()
         await init_agent()
-        print(f"[MCP] Loaded tools: {[t.name for t in mcp_manager.lc_tools]}")
+        logger.info("[MCP] Loaded tools: %s", [t.name for t in mcp_manager.lc_tools])
         yield
     finally:
         await mcp_manager.disconnect()
 
-client = FastAPI(lifespan=lifespan)
 
+client = FastAPI(lifespan=lifespan)
 
 
 @client.post("/AI")
 async def answer(req: ChatRequest, background_task: BackgroundTasks):
+    if not req.content.strip():
+        raise HTTPException(status_code=422, detail="Content must not be empty.")
     response = await invoke_AI(req.content, req.thread_id)
     background_task.add_task(save_user_information_ai, req.content)
-    return response 
+    return response
 
 
 @client.post("/AI/resume")
 async def resume(req: list[Approval], thread_id: str):
-    response = await resume_AI(req, thread_id)
-    return response 
+    if not thread_id.strip():
+        raise HTTPException(status_code=422, detail="thread_id must not be empty.")
+    if not req:
+        raise HTTPException(status_code=422, detail="Approval list must not be empty.")
+    return await resume_AI(req, thread_id)
