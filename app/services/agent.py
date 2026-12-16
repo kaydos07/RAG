@@ -1,24 +1,31 @@
 import uuid
 from typing import Any
+import traceback
+from pathlib import Path
+from collections.abc import Callable
+
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelCallLimitMiddleware, ModelRequest, dynamic_prompt, HumanInTheLoopMiddleware 
+from langchain.agents.middleware import ModelCallLimitMiddleware, ModelRequest, dynamic_prompt, HumanInTheLoopMiddleware, wrap_tool_call
+from langchain.messages import ToolMessage
+from langchain.tools.tool_node import ToolCallRequest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
+from deepagents import create_deep_agent
+from langchain_stagehand import StagehandMiddleware
+from stagehand import Stagehand, local_browser
+
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
 from app.prompts.system import get_background_memory_task_instruction, get_system_instruction, get_distinguish_instruction, get_deep_prompt
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 from app.schemas.chats_schema import Approval, Distinguish
-from deepagents import create_deep_agent
-from langchain_stagehand import StagehandMiddleware
-from stagehand import Stagehand, local_browser
-import traceback
-from pathlib import Path
+
 
 SERVER_PROMPTS: dict[str, list[str]] = {
     "gmail": ["email_guidance"],
 }
 
+max_content = 2000
 llm = None
 agent = None
 deep_agent = None
@@ -85,6 +92,17 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
         return base_prompt
     return base_prompt + "\n" + "\n".join(extra_prompts)
 
+@wrap_tool_call 
+async def tool_request_formatter(request: ToolCallRequest, handler: Callable[[ToolCallRequest], ToolMessage]):
+    message = await handler(request)
+    try:
+        if request[0]["name"] == "snapshot" and len(message.content) > max_content: 
+            return message.model_copy(update={"content": message.content[:max_content]})
+        else:
+            return message
+    except Exception as e:
+        print(f"[tool_request_formatter Middleware] Error: {e}")
+
 
 #init model
 async def init_agent():
@@ -126,8 +144,9 @@ async def init_agent():
             model=llm,
             system_prompt=get_deep_prompt(),
             middleware=[
+                tool_request_formatter,
                 StagehandMiddleware(stagehand=stagehand),   
-                ModelCallLimitMiddleware(run_limit=15)
+                ModelCallLimitMiddleware(run_limit=8)
             ],
             checkpointer=InMemorySaver()
         )
@@ -198,7 +217,7 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
 async def browser_AI(content: str, thread_id: str) -> str:
     if deep_agent is None:
         return {"success": False, "message": "deep_agent is not created"}
-
+    print("using browser")
     tid = thread_id or str(uuid.uuid4())
 
     result = await deep_agent.ainvoke(
@@ -214,8 +233,10 @@ async def browser_AI(content: str, thread_id: str) -> str:
         },
         version="v2",
         config={"configurable": {"thread_id": tid}}
-    )   
+    )
+    
     print(result)
+    
     return await human_in_the_loop(result, tid)
 
 async def close_browser():

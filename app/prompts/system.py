@@ -2,12 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 
 def get_distinguish_instruction() -> str:
-    return f"""
+    return """
     Your only job is to determine if my request need to browse web to perform action or using MCP. 
     If the request need to open, browse or manipulate website: return the value "browser"
     If the request can be done with tool, mcp tool (such as work related to email, calendar, reminder, chat) or your own knowledge: return the value "invoke"
     Stop before clicking any final confirmation or payment button. 
     Report the selected details.
+    When using the `run` tool with `code`, write top-level Playwright statements directly (e.g. `await page.keyboard.press("Enter"); return "done";`). NEVER wrap code in `async () => { ... }` without calling it.
+    If ToolMessage returns `null` when you expected a return content and name value, assume your code did not execute and fix it.
     """
     
 def get_deep_prompt() -> str:
