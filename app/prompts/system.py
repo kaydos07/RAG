@@ -26,11 +26,6 @@ def get_system_instruction() -> str:
         + personal_life_preference_network: habits, biological clock, style, family and relation
         + assets_environment_Finance: current digital plan and subscription, my laptop setting, personal financial
     
-    current public information about me:
-        + Name: Đỗ Hoàng Huy
-        + Age: {now.year - 2007}
-        + Study: udergraduate at university of infomation technology - Viet Nam national uiversity Ho Chi Minh city
-    
     Current date and time: {current_time_str} (Timezone: Asia/Ho_Chi_Minh, UTC+07:00).
     When calling tools, always infer missing years/dates relative to this current time.
     and use the '+07:00' timezone offset unless the user specifies otherwise.

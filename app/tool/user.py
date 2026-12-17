@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 import bm25s
 from langchain.tools import tool
 from langchain_core.documents import Document
+from langchain_google_genai import data
 from pydantic import Field
 from pyvi import ViTokenizer
 
@@ -74,7 +75,7 @@ async def get_user_information(
     res_limit: Annotated[int, Field(description="max result")] = 6
 ):
     """
-        get user personal information for futher task
+        get user personal information for further task such as answering questi
     """
     try:
         const_k = max(round(res_limit * 1.5), 5)    
@@ -116,7 +117,7 @@ async def get_user_information(
             
         embedded_content = embedding(keyword, "RETRIEVAL_QUERY")
         embedding_query = (
-            supabase.rpc("get_personal_embedding_information",{
+            supabase.rpc("get_personal_information",{
                     "category_query": category,
                     "res_limit": const_k,
                     "embedding_query": embedded_content
@@ -125,8 +126,8 @@ async def get_user_information(
         )
         
         embedding_doc = [
-            Document(page_content=infor.get("content")) 
-            for infor in (embedding_query.data or [])
+            Document(page_content=infor.get("content", "")) 
+            for infor in getattr(embedding_query, "data", [])
         ]
         
         BM25_doc = [
@@ -210,3 +211,4 @@ async def update_user_information(
     except Exception as e:
         print(f"[update_user_information] error: {e}")
         return {"success": False, "error": f"Cannot update user's information: {e}"}
+    
