@@ -43,24 +43,38 @@ def load_data(payload : dict):
     _extract(payload)
     return "\n".join(part_string).strip(), "\n".join(part_html).strip()
 
-def _strip_html(html: str) -> str:
+
+# regex for decode html tag from a email content   (AI)
+def strip_html(html: str) -> str:
     text = re.sub(r"<(style|script)[^>]*>.*?</\1>", " ", html, flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
+## Handle untrusted email content, prevent execution tag inside email content
+_UNTRUSTED_TAG_RE = re.compile(r"</?\s*untrusted_email_content\b[^>]*>", re.IGNORECASE)
+
+def wrap_untrusted(text: str | None) -> str:
+    if not text:
+        return "<untrusted_email_content></untrusted_email_content>"
+    sanitized = _UNTRUSTED_TAG_RE.sub("[removed_tag]", str(text))
+    return f"<untrusted_email_content>{sanitized}</untrusted_email_content>"
+##
+
 def formater(message: dict):
-    payload = message.get("payload")
+    message = message or {}
+    payload = message.get("payload", {})
     header = {
-        head.get("name").lower(): head.get("value")
-        for head in payload.get("headers")
+        head.get("name", "").lower(): wrap_untrusted(head.get("value"))
+        for head in (payload.get("headers") or [])
+        if head.get("name")
     }
-    
+
     plain_text, html_text = load_data(payload)
-    
+
     if plain_text:
         content = plain_text
     elif html_text:
-        content = _strip_html(html_text)
+        content = strip_html(html_text)
     else:
         content = message.get("snippet")
 
@@ -68,9 +82,9 @@ def formater(message: dict):
         "success": True,
         "id": message.get("id"),
         **header,
-        "data": content,
+        "data": wrap_untrusted(content),
     }
-    
+
     return response
 
 @mcp.tool()
