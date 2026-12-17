@@ -70,12 +70,31 @@ def reciprocal_rank_fusion(result_lists, smoothing=60) -> list:
     
 @tool
 async def get_user_information(
-    category: Annotated[memory_category, Field(description="Category of this user information")],
-    keyword: Annotated[str, Field(description="a key word or phrase related to the needed information")] = "",
-    res_limit: Annotated[int, Field(description="max result")] = 6
+    category: Annotated[memory_category, Field(description="""
+                                               Exact memory category to search within. 
+                                               Choose the single most relevant category for the user fact
+                                            """)],
+    keyword: Annotated[str, Field(description="""
+                                Short, focused search phrase or keywords (2-6 words) describing the topic.
+                                (e.g., 'nhạc yêu thích', 'email Hoàng Huy', 'ngành học').
+                                Do not pass a full conversational sentence. 
+                            """)] = "",
+    res_limit: Annotated[int, Field(
+                                ge=1,
+                                le=20,
+                                description="Maximum number of matching memory records to return (default: 6)."
+                            )] = 6
 ):
     """
-        get user personal information for further task such as answering questi
+        Search the user's long-term personal memory within a specific category.
+        When to use:
+        - Main assistant: Call this whenever personal context, preferences, contacts, background,
+        or ongoing plans are needed to personalize an answer or complete a task.
+        - Memory worker: Call this BEFORE saving or updating any memory to check whether the same
+        or a conflicting fact already exists, preventing duplicates.
+
+        Returns matching active memory records (including their IDs and content), or an empty
+        notice if no relevant records exist in that category.
     """
     try:
         const_k = max(round(res_limit * 1.5), 5)    
