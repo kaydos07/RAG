@@ -8,8 +8,6 @@ from pyvi import ViTokenizer
 
 from app.config.database import supabase
 from app.config.llm import embedding
-       
-
 
 memory_category = Literal[
     "identity",
@@ -89,7 +87,7 @@ async def get_user_information(
                 .execute()
         )
         
-        if not docs: 
+        if not docs.data:
             return {"success": True, "content": "this category has no valuable content"}
         
         all_docs = [infor.get("content") for infor in docs.data]
@@ -128,7 +126,7 @@ async def get_user_information(
         
         embedding_doc = [
             Document(page_content=infor.get("content")) 
-            for infor in embedding_query.data
+            for infor in (embedding_query.data or [])
         ]
         
         BM25_doc = [
@@ -143,8 +141,8 @@ async def get_user_information(
             "content": "\n".join([doc.page_content for doc in assemble_retriever])
         }
     except Exception as e:
-        print(f"[save_user_information] error: {e}")
-        return {"success": False, "error": f"Cannot save user's information: {e}"}
+        print(f"[get_user_information] error: {e}")
+        return {"success": False, "error": f"Cannot get user's information: {e}"}
     
     
 @tool
@@ -158,12 +156,15 @@ async def get_all_user_information(
         
         docs = (
             supabase.table("user_memories")
-                .select("content")
+                .select("id, content")
                 .eq("category", category)
                 .eq("status", "Still true")
                 .execute()
         )
-                 
+
+        if not docs.data:
+            return {"success": True, "content": []}
+
         return {
             "success": True,
             "content": [{ 
@@ -173,8 +174,8 @@ async def get_all_user_information(
             ]
         }
     except Exception as e:
-        print(f"[save_user_information] error: {e}")
-        return {"success": False, "error": f"Cannot save user's information: {e}"}
+        print(f"[get_all_user_information] error: {e}")
+        return {"success": False, "error": f"Cannot get all user's information: {e}"}
     
 @tool
 async def update_user_information(
@@ -187,21 +188,25 @@ async def update_user_information(
     """
     try:
         
-        docs = await (
+        docs = (
             supabase.table("user_memories")
                 .update({"status": "Not true anymore"})
                 .eq("id", id)
                 .execute()
         )
-        
+
+        if not docs.data:
+            return {"success": False, "error": f"User information id {id} not found"}
+
+        updated = docs.data[0]
         return {
             "success": True,
             "content": {
-                "id": docs.data.get("id", ""),
-                "content": docs.data.get("content", ""),
-                "status": docs.data.get("status", "")
+                "id": updated.get("id", ""),
+                "content": updated.get("content", ""),
+                "status": updated.get("status", "")
             }
         }
     except Exception as e:
-        print(f"[save_user_information] error: {e}")
-        return {"success": False, "error": f"Cannot save user's information: {e}"}
+        print(f"[update_user_information] error: {e}")
+        return {"success": False, "error": f"Cannot update user's information: {e}"}

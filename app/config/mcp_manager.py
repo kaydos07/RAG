@@ -1,6 +1,7 @@
 import logging
 import sys
 from contextlib import AsyncExitStack
+from typing import Any
 
 from langchain.mcp import MCPAdapter
 from langchain.tools import BaseTool
@@ -15,6 +16,7 @@ class MCPManager:
         self.tool_to_server: dict[str, str] = {}
         self.lc_tools: list[BaseTool] = []
         self.prompt_cache: dict[str, str] = {}
+        self.prompt_to_session: dict[str, Any] = {}
 
         # Cấu hình riêng từng server để giữ nguyên tên tool gốc (không bị tự thêm prefix)
         self.server_configs = {
@@ -55,6 +57,7 @@ class MCPManager:
         # 2. Nạp danh sách Prompts và preload prompt không có tham số bắt buộc
         prompts = await adapter.client.list_prompts()
         for p in prompts:
+            self.prompt_to_session[p.name] = adapter.client
             has_req = any(arg.required for arg in (p.arguments or []))
             if not has_req:
                 res = await adapter.client.get_prompt(p.name)
@@ -90,5 +93,6 @@ class MCPManager:
         self.tool_to_server.clear()
         self.lc_tools.clear()
         self.prompt_cache.clear()
+        self.prompt_to_session.clear()
         
 mcp_manager = MCPManager()

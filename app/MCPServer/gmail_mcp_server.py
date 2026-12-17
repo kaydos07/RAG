@@ -1,6 +1,6 @@
 import re
 import sys
-from base64 import urlsafe_b64encode, urlsafe_b64decode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from email.message import EmailMessage
 from typing import Annotated
 
@@ -115,8 +115,8 @@ def create_draft(
         res = service.users().drafts().create(**param).execute()
         return {
             "success": True,
-            "message": "Draft sent successfully",
-            "message_id": res.get("message").get("id")
+            "message": "Draft created successfully",
+            "draft_id": res.get("id")
         }
     except HttpError as e:
         print(f"[gmail_mcp] HttpError in create_drafts: {e}", file=sys.stderr, flush=True)
@@ -148,7 +148,7 @@ def get_list_drafts(
         res = service.users().drafts().list(**param).execute()
         format_res = [{
                 "id": draft.get("id", "")
-            } for draft in res.get("drafts")]
+            } for draft in (res.get("drafts") or [])]
         return {"success": True, "content": format_res, "nextPageToken": res.get("nextPageToken")}
     except HttpError as e:
         print(f"[gmail_mcp] HttpError in get_list_drafts: {e}", file=sys.stderr, flush=True)
@@ -233,7 +233,7 @@ async def get_list_message(
         res = service.users().messages().list(**param).execute()
         format_res = [{
                 "id": message.get("id", "")
-            } for message in res.get("messages")]
+            } for message in res.get("messages", []) ]
         return {"success": True, "content": format_res, "nextPageToken": res.get("nextPageToken")}
     except HttpError as e:
         print(f"[gmail_mcp] HttpError in get_list_email: {e}", file=sys.stderr, flush=True)

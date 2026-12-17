@@ -4,10 +4,10 @@ from typing import Any
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
-    ModelCallLimitMiddleware, 
-    ModelRequest, 
-    HumanInTheLoopMiddleware, 
-    dynamic_prompt, 
+    HumanInTheLoopMiddleware,
+    ModelCallLimitMiddleware,
+    ModelRequest,
+    dynamic_prompt,
 )
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -15,8 +15,8 @@ from langgraph.types import Command
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
 from app.prompts.system import (
-    get_background_memory_task_instruction, 
-    get_system_instruction, 
+    get_background_memory_task_instruction,
+    get_system_instruction,
 )
 from app.schemas.chats_schema import Approval
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
@@ -65,7 +65,7 @@ def dynamic_mcp_prompt(request: ModelRequest) -> str:
             if tool_name and tool_name in mcp_manager.tool_to_server:
                 used_servers.add(mcp_manager.tool_to_server[tool_name])
         elif msg_type == "ai":
-            for tc in getattr(msg, "tool_calls", None):
+            for tc in (getattr(msg, "tool_calls", None) or []):
                 tc_name = tc.get("name") 
                 if tc_name and tc_name in mcp_manager.tool_to_server:
                     used_servers.add(mcp_manager.tool_to_server[tc_name])
@@ -172,8 +172,9 @@ async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     if not content:
         raise RuntimeError("Approval list must not be empty")
 
-    state = await agent.aget_state({"configurable": {"thread_id": thread_id}})
-    pending_interrupts = getattr(state, "interrupts", None) or ()
+    pending_interrupts = (
+        await agent.aget_state({"configurable": {"thread_id": thread_id}})
+    ).interrupts or ()
     if not pending_interrupts:
         raise ValueError(
             f"Thread '{thread_id}' does not exist or has no pending approval interrupt."

@@ -23,7 +23,7 @@ def formater(calendar: dict):
 @mcp.tool()
 async def get_event(
     timeMin: Annotated[str, Field(description="minimum end time to query an event in RFC3339 timestamp format, default value today if user does not request time")], 
-    calendarId: Annotated[str, Field(description="minimum end time to query an event in RFC3339 timestamp format, default value today if user does not request time")] = "primary",
+    calendarId: Annotated[str, Field(description="Target calendar ID, defaults to 'primary'")] = "primary",
     timeMax: Annotated[str, Field(description="Maximum end time to query an event in RFC3339 timestamp format")] = None,  
     maxResults: Annotated[int, Field(description="Maximum result")] = 5
 ): 
@@ -43,12 +43,10 @@ async def get_event(
     try:
         service = get_google_service("calendar", "v3")
         res = service.events().list(**param).execute()
-        response = res.get("items")
-        if len(response) == 0:
+        items = res.get("items", [])
+        if not items:
             return "There is no event on this specification date"
-        else:
-            event = [formater(s) for s in res.get("items")]
-            return event
+        return [formater(s) for s in items]
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in list_events: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
@@ -125,26 +123,32 @@ async def update_event(
         end_iso: End date/time in ISO 8601 format with timezone (e.g., '2026-11-25T15:00:00+07:00').
         description: Optional detailed note for the event.
     """
+    body = {}
+    if summary is not None:
+        body["summary"] = summary
+    if description is not None:
+        body["description"] = description
+    if location is not None:
+        body["location"] = location
+    if startTime is not None:
+        body["start"] = {
+            "dateTime": startTime,
+            "timeZone": "Asia/Ho_Chi_Minh",
+        }
+    if endTime is not None:
+        body["end"] = {
+            "dateTime": endTime,
+            "timeZone": "Asia/Ho_Chi_Minh",
+        }
+
     param = {
         "calendarId": "primary",
         "eventId": eventId,
-        "body": {
-            "summary": summary,
-            "description": description,
-            "location": location,
-            "start": {
-                "dateTime": startTime,
-                "timeZone": "Asia/Ho_Chi_Minh",
-            },
-            "end": {
-                "dateTime": endTime,
-                "timeZone": "Asia/Ho_Chi_Minh",
-            }
-        }
+        "body": body,
     }
     try:
         service = get_google_service("calendar", "v3")
-        res = service.events().update(**param).execute()
+        res = service.events().patch(**param).execute()
         return formater(res)
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in update_event: {e}", file=sys.stderr)
@@ -171,7 +175,7 @@ async def get_calendar(maxResults: Annotated[int, Field(description="Maximum cal
             "Description": s.get("description"),
             "CalendarId": s.get("id"),
             "Summary": s.get("summary")
-            } for s in function.get("items", [])]
+            } for s in (function.get("items") or [])]
         return response
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in get_calendar: {e}", file=sys.stderr)
@@ -183,7 +187,7 @@ async def get_calendar(maxResults: Annotated[int, Field(description="Maximum cal
 @mcp.tool()
 async def delete_event(
     eventId: Annotated[str, Field(description="Target Event Id")],
-    calendarId: Annotated[str, Field(description="Target Event Id")] = "primary"
+    calendarId: Annotated[str, Field(description="Target calendar ID, defaults to 'primary'")] = "primary"
 ):
     """delete an exist event on the user Google Calendar. 
 
