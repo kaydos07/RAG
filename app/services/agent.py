@@ -3,32 +3,22 @@ import uuid
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import (
-    HumanInTheLoopMiddleware,
-    ModelCallLimitMiddleware,
-    ModelRequest,
-    dynamic_prompt,
-)
+from langchain.agents.middleware import ModelCallLimitMiddleware
+from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import (
-    get_background_memory_task_instruction,
-    get_system_instruction,
-)
+from app.graph import build_main_graph
+from app.prompts.system import get_background_memory_task_instruction
 from app.schemas.chats_schema import Approval
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 
 logger = logging.getLogger(__name__)
 
-SERVER_PROMPTS: dict[str, list[str]] = {
-    "gmail": ["email_guidance"],
-}
-
 llm = None
-agent = None
+main_graph = None
 memory_agent = None
 
 
@@ -47,70 +37,13 @@ def _normalize_content(content: Any) -> str:
     return str(content) if content is not None else "" 
 
 
-    # inject specific prompt base on user request
-@dynamic_prompt
-def dynamic_mcp_prompt(request: ModelRequest) -> str:
-    base_prompt = get_system_instruction()
-    messages = request.state.get("messages", [])
-    used_servers: set[str] = set()
-    latest_human_msg = None
-
-    for msg in messages:
-        msg_type = getattr(msg, "type", None)
-        if msg_type == "human":
-            latest_human_msg = msg
-        elif msg_type == "tool":
-            tool_name = getattr(msg, "name", None)
-            if tool_name and tool_name in mcp_manager.tool_to_server:
-                used_servers.add(mcp_manager.tool_to_server[tool_name])
-        elif msg_type == "ai":
-            for tc in (getattr(msg, "tool_calls", None) or []):
-                tc_name = tc.get("name") 
-                if tc_name and tc_name in mcp_manager.tool_to_server:
-                    used_servers.add(mcp_manager.tool_to_server[tc_name])
-
-    if latest_human_msg is not None:
-        latest_text = _normalize_content(getattr(latest_human_msg, "content", "")).lower()
-        if any(word in latest_text for word in ["mail", "email","gmail", "draft"]):
-            used_servers.add("gmail")
-
-    extra_prompts: list[str] = []
-    seen_prompts: set[str] = set()
-    for server_name in SERVER_PROMPTS:
-        if server_name not in used_servers:
-            continue
-        for prompt_name in SERVER_PROMPTS[server_name]:
-            if prompt_name in seen_prompts:
-                continue
-            cached = mcp_manager.prompt_cache.get(prompt_name)
-            if cached:
-                extra_prompts.append(cached)
-                seen_prompts.add(prompt_name)
-
-    if not extra_prompts:
-        return base_prompt
-    return base_prompt + "\n" + "\n".join(extra_prompts)
-
 #init model
 async def init_agent():
-    global llm, agent, memory_agent
+    global llm, main_graph, memory_agent
     llm = create_llm()
-    agent = create_agent(
-        model=llm,
+    main_graph = build_main_graph(
+        llm=llm,
         tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
-        middleware=[
-            dynamic_mcp_prompt,
-            ModelCallLimitMiddleware(run_limit=8),
-            HumanInTheLoopMiddleware(
-                interrupt_on={
-                    "send_draft": {
-                        "allowed_decisions": ["approve", "reject"],
-                        "description": "send email execution require approval",
-                    }
-                },
-                interrupt_mode="per_call",
-            ),
-        ],
         checkpointer=InMemorySaver(),
     )
     memory_agent = create_agent(
@@ -150,13 +83,17 @@ async def human_in_the_loop(response: dict, thread_id: str):
 
 
 # resolving a chat request
-async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
-    if agent is None:
-        raise RuntimeError("Agent is not initialized")
+async def invoke_AI(content: str, thread_id: str | None = None, user_id: str = "default") -> dict:
+    if main_graph is None:
+        raise RuntimeError("Main graph is not initialized")
 
     tid = thread_id or str(uuid.uuid4())
-    result = await agent.ainvoke(
-        {"messages": [{"role": "user", "content": content}]},
+    result = await main_graph.ainvoke(
+        {
+            "messages": [HumanMessage(content=content)],
+            "user_id": user_id,
+            "intent": "mixed",
+        },
         config={"configurable": {"thread_id": tid}},
         version="v2",
     )
@@ -164,15 +101,15 @@ async def invoke_AI(content: str, thread_id: str | None = None) -> dict:
 
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
-    if agent is None:
-        raise RuntimeError("Agent is not initialized")
+    if main_graph is None:
+        raise RuntimeError("Main graph is not initialized")
     if not thread_id or not thread_id.strip():
         raise RuntimeError("thread_id must not be empty")
     if not content:
         raise RuntimeError("Approval list must not be empty")
 
     pending_interrupts = (
-        await agent.aget_state({"configurable": {"thread_id": thread_id}})
+        await main_graph.aget_state({"configurable": {"thread_id": thread_id}})
     ).interrupts or ()
     if not pending_interrupts:
         raise ValueError(
@@ -184,7 +121,7 @@ async def resume_AI(content: list[Approval], thread_id: str) -> dict:
         for approve in content
     }
 
-    result = await agent.ainvoke(
+    result = await main_graph.ainvoke(
         Command(resume=resume_payload),
         config={"configurable": {"thread_id": thread_id}},
         version="v2",

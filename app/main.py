@@ -1,4 +1,17 @@
 import logging
+from contextlib import asynccontextmanager
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+
+from app.schemas.chats_schema import Approval, ChatRequest
+
+from .config.mcp_manager import mcp_manager
+from .services.agent import (
+    init_agent,
+    invoke_AI,
+    resume_AI,
+    save_user_information_ai,
+)
 
 ##visible log info through terminal (AI)
 logging.basicConfig(
@@ -9,20 +22,6 @@ logging.basicConfig(
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
-
-from contextlib import asynccontextmanager
-
-from fastapi import FastAPI, BackgroundTasks, HTTPException
-
-from app.schemas.chats_schema import Approval, ChatRequest
-
-from .config.mcp_manager import mcp_manager
-from .services.agent import (
-    init_agent, 
-    invoke_AI, 
-    resume_AI, 
-    save_user_information_ai, 
-)
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +44,7 @@ client = FastAPI(lifespan=lifespan)
 async def answer(req: ChatRequest, background_task: BackgroundTasks):
     if not req.content.strip():
         raise HTTPException(status_code=422, detail="Content must not be empty.")
-    response = await invoke_AI(req.content, req.thread_id)
+    response = await invoke_AI(req.content, req.thread_id, user_id="default")
     background_task.add_task(save_user_information_ai, req.content)
     return response
 
