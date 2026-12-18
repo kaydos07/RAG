@@ -27,7 +27,6 @@ SERVER_PROMPTS: dict[str, list[str]] = {
     "gmail": ["email_guidance"],
 }
 
-max_content = 2000
 llm = None
 agent = None
 memory_agent = None
