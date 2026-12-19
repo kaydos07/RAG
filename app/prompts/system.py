@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+
 def _current_time_parts() -> tuple[datetime, str]:
     now = datetime.now(timezone(timedelta(hours=7)))
     return now, now.strftime("%A, %Y-%m-%d %H:%M:%S+07:00")
@@ -74,7 +75,7 @@ def get_background_memory_task_instruction() -> str:
     """
 
 def get_router_instruction() -> str:
-    return f"""
+    return """
         Classify the user's latest request into exactly one intent:\n
         - "chat": general conversation, Q&A, or requests needing no specialized tool.\n
         - "gmail": reading, searching, drafting, or sending emails.\n

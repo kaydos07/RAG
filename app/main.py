@@ -55,4 +55,9 @@ async def resume(req: list[Approval], thread_id: str):
         raise HTTPException(status_code=422, detail="thread_id must not be empty.")
     if not req:
         raise HTTPException(status_code=422, detail="Approval list must not be empty.")
-    return await resume_AI(req, thread_id)
+    try:
+        return await resume_AI(req, thread_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e

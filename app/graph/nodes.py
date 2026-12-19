@@ -11,6 +11,7 @@ from langchain_core.messages import (
     trim_messages,
 )
 from langgraph.graph import END
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from app.config.mcp_manager import mcp_manager
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 MAX_AGENT_STEPS = 8
 MAX_CONTEXT_TOKENS = 12000
+SENSITIVE_TOOLS = {"send_draft", "delete_event"}
 
 
 
@@ -209,6 +211,64 @@ def make_agent_llm_node(
     return agent_llm
 
 
+def hitl_gate(state: AgentState) -> Command[Literal["tool_executor", "agent_llm"]]:
+    """Pause execution via native interrupt() when sensitive tools are requested."""
+    messages = state.get("messages", [])
+    if not messages or not isinstance(messages[-1], AIMessage) or not messages[-1].tool_calls:
+        return Command(goto="agent_llm")
+
+    tool_calls = messages[-1].tool_calls
+    sensitive_actions = [
+        {
+            "id": tc.get("id", ""),
+            "name": tc.get("name", ""),
+            "args": tc.get("args", {}),
+        }
+        for tc in tool_calls
+        if tc.get("name") in SENSITIVE_TOOLS
+    ]
+    if not sensitive_actions:
+        return Command(goto="tool_executor")
+
+    logger.info(
+        "[graph] node=hitl_gate interrupt_required tools=%s",
+        [action["name"] for action in sensitive_actions],
+    )
+    decision = interrupt(
+        {
+            "type": "tool_approval",
+            "actions": sensitive_actions,
+        }
+    )
+
+    if isinstance(decision, dict):
+        decision_type = str(decision.get("type", "")).strip().lower()
+        reason = decision.get("message")
+    else:
+        decision_type = str(decision).strip().lower()
+        reason = None
+
+    if decision_type == "approve":
+        logger.info("[graph] node=hitl_gate decision=approve")
+        return Command(goto="tool_executor")
+
+    reason_suffix = f" Lý do: {reason}" if reason else "Lý do: hành động bị từ chối"
+    rejected_msgs = [
+        ToolMessage(
+            content=(
+                f"Người dùng đã từ chối thực hiện hành động '{tc.get('name', '')}'."
+                f"{reason_suffix} Tuyệt đối không tự ý thực hiện lại hành động này "
+                "trừ khi người dùng yêu cầu mới."
+            ),
+            name=tc.get("name", ""),
+            tool_call_id=tc.get("id", ""),
+        )
+        for tc in tool_calls
+    ]
+    logger.info("[graph] node=hitl_gate decision=reject count=%d", len(rejected_msgs))
+    return Command(update={"messages": rejected_msgs}, goto="agent_llm")
+
+
 async def max_steps_reached(state: AgentState) -> dict[str, Any]:
     """Return a graceful fallback message when the step limit is hit."""
     logger.warning("[graph] node=max_steps_reached step_count=%d", state.get("step_count", 0))
@@ -225,7 +285,7 @@ async def max_steps_reached(state: AgentState) -> dict[str, Any]:
 
 
 def should_continue(state: AgentState) -> str:
-    """Route from agent_llm to tool_executor, max_steps_reached, or END."""
+    """Route from agent_llm to hitl_gate, max_steps_reached, or END."""
     messages = state.get("messages", [])
     if not messages:
         return END
@@ -237,4 +297,4 @@ def should_continue(state: AgentState) -> str:
     if state.get("step_count", 0) >= MAX_AGENT_STEPS:
         return "max_steps_reached"
 
-    return "tool_executor"
+    return "hitl_gate"

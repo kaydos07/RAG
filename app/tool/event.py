@@ -7,6 +7,7 @@ from app.config.database import supabase
 from app.config.llm import embedding
 from app.utils.text_splitter import split_content
 
+
 @tool
 def save_event(
     title: Annotated[str, Field(description="short and clear about the event. Straight to the main point of the event")],

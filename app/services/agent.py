@@ -56,26 +56,31 @@ async def init_agent():
     )
 
 
-async def human_in_the_loop(response: dict, thread_id: str): 
-    interrupts = response.interrupts
-    review = []
-    if interrupts: 
-        for interrupt in interrupts:
-            if interrupt.value.get("type") == "tool_approval":
-                review.append({
-                    "interrupt_id": getattr(interrupt, "id", ""),
-                    "name": interrupt.value.get("name", ""),
-                    "args":interrupt.value.get("args", "")
-                    }  
+async def human_in_the_loop(
+    response: Any,
+    thread_id: str,
+    interrupts: tuple[Any, ...],
+) -> dict:
+    if interrupts:
+        review = []
+        for intr in interrupts:
+            val = getattr(intr, "value", None) or {}
+            if val.get("type") == "tool_approval":
+                review.append(
+                    {
+                        "interrupt_id": getattr(intr, "id", ""),
+                        "type": "tool_approval",
+                        "actions": val.get("actions", []),
+                    }
                 )
         return {
-            "success": True, 
+            "success": True,
             "interrupt": True,
             "review": review,
-            "thread_id": thread_id
+            "thread_id": thread_id,
         }
     return {
-        "success": True, 
+        "success": True,
         "interrupt": False,
         "content": _normalize_content(response.value["messages"][-1].content),
         "thread_id": thread_id,
@@ -88,45 +93,58 @@ async def invoke_AI(content: str, thread_id: str | None = None, user_id: str = "
         raise RuntimeError("Main graph is not initialized")
 
     tid = thread_id or str(uuid.uuid4())
+    config = {"configurable": {"thread_id": tid}}
     result = await main_graph.ainvoke(
         {
             "messages": [HumanMessage(content=content)],
             "user_id": user_id,
             "intent": "mixed",
         },
-        config={"configurable": {"thread_id": tid}},
+        config=config,
         version="v2",
     )
-    return await human_in_the_loop(result, tid)
+    pending_interrupts = getattr(await main_graph.aget_state(config), "interrupts", ())
+    return await human_in_the_loop(result, tid, pending_interrupts)
 
 
 async def resume_AI(content: list[Approval], thread_id: str) -> dict:
     if main_graph is None:
         raise RuntimeError("Main graph is not initialized")
     if not thread_id or not thread_id.strip():
-        raise RuntimeError("thread_id must not be empty")
+        raise ValueError("thread_id must not be empty")
     if not content:
-        raise RuntimeError("Approval list must not be empty")
+        raise ValueError("Approval list must not be empty")
 
-    pending_interrupts = (
-        await main_graph.aget_state({"configurable": {"thread_id": thread_id}})
-    ).interrupts or ()
+    config = {"configurable": {"thread_id": thread_id}}
+    pending_interrupts = (await main_graph.aget_state(config)).interrupts or ()
     if not pending_interrupts:
         raise ValueError(
             f"Thread '{thread_id}' does not exist or has no pending approval interrupt."
         )
 
+    pending_interrupt_ids = {getattr(intr, "id", "") for intr in pending_interrupts}
+    for approve in content:
+        if approve.interrupt_id not in pending_interrupt_ids:
+            raise ValueError(
+                f"Unknown interrupt_id '{approve.interrupt_id}' for thread '{thread_id}'."
+            )
+        if approve.type.strip().lower() not in ("approve", "reject"):
+            raise ValueError(
+                f"Invalid decision type '{approve.type}'; expected 'approve' or 'reject'."
+            )
+
     resume_payload = {
-        approve.interrupt_id: approve.model_dump(exclude_none=True)
+        approve.interrupt_id: approve.model_dump(exclude={"interrupt_id"}, exclude_none=True)
         for approve in content
     }
 
     result = await main_graph.ainvoke(
         Command(resume=resume_payload),
-        config={"configurable": {"thread_id": thread_id}},
+        config=config,
         version="v2",
     )
-    return await human_in_the_loop(result, thread_id)
+    remaining_interrupts = (await main_graph.aget_state(config)).interrupts or ()
+    return await human_in_the_loop(result, thread_id, remaining_interrupts)
 
 
 # seperate ai function for background task about saving user's information

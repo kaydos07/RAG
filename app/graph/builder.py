@@ -8,6 +8,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from .nodes import (
+    hitl_gate,
     load_profile,
     make_agent_llm_node,
     make_router_node,
@@ -30,6 +31,7 @@ def build_main_graph(
     graph.add_node("load_profile", load_profile)
     graph.add_node("router", make_router_node(llm))
     graph.add_node("agent_llm", make_agent_llm_node(llm_with_tools))
+    graph.add_node("hitl_gate", hitl_gate)
     graph.add_node("tool_executor", ToolNode(tool_list))
     graph.add_node("max_steps_reached", max_steps_reached)
 
@@ -40,7 +42,7 @@ def build_main_graph(
         "agent_llm",
         should_continue,
         {
-            "tool_executor": "tool_executor",
+            "hitl_gate": "hitl_gate",
             "max_steps_reached": "max_steps_reached",
             END: END,
         },

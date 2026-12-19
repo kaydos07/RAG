@@ -3,7 +3,6 @@ from typing import Annotated, Literal
 import bm25s
 from langchain.tools import tool
 from langchain_core.documents import Document
-from langchain_google_genai import data
 from pydantic import Field
 from pyvi import ViTokenizer
 
