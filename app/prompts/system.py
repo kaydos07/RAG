@@ -73,6 +73,16 @@ def get_background_memory_task_instruction() -> str:
         - Do not output conversational replies.
     """
 
+def get_router_instruction() -> str:
+    return f"""
+        Classify the user's latest request into exactly one intent:\n
+        - "chat": general conversation, Q&A, or requests needing no specialized tool.\n
+        - "gmail": reading, searching, drafting, or sending emails.\n
+        - "calendar": viewing, creating, updating, or deleting calendar events.\n
+        - "memory": retrieving or updating stored personal facts/preferences.\n
+        - "mixed": requires combining multiple categories above.
+    """
+
 
 system_instruction = get_system_instruction()
 background_memory_task_instruction = get_background_memory_task_instruction()
