@@ -2,18 +2,26 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+    trim_messages,
+)
 from langgraph.graph import END
 from pydantic import BaseModel
 
 from app.config.mcp_manager import mcp_manager
-from app.prompts.system import get_system_instruction, get_router_instruction
+from app.prompts.system import get_router_instruction, get_system_instruction
 
 from .state import AgentState
 
 logger = logging.getLogger(__name__)
 
 MAX_AGENT_STEPS = 8
+MAX_CONTEXT_TOKENS = 12000
 
 
 
@@ -87,6 +95,93 @@ async def load_email_guidance() -> str | None:
     return None
 
 
+def sanitize_tool_pairs(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """Drop orphan ToolMessages and AIMessages with incomplete ToolMessage pairs."""
+    prefix: list[AnyMessage] = []
+    idx = 0
+    while isinstance(messages[idx], SystemMessage):
+        prefix.append(messages[idx])
+        idx += 1
+
+    conv = messages[idx:]
+    cleaned: list[AnyMessage] = []
+    i = 0
+    while i < len(conv):
+        msg = conv[i]
+        if isinstance(msg, AIMessage) and msg.tool_calls:
+            expected_ids = {tc["id"] for tc in msg.tool_calls if tc["id"]}
+            j = i + 1
+            matched_tool_msgs: list[ToolMessage] = []
+            matched_ids: set[str] = set()
+            while j < len(conv) and isinstance(conv[j], ToolMessage):
+                tool_msg = conv[j]
+                if tool_msg.tool_call_id in expected_ids:
+                    matched_tool_msgs.append(tool_msg)
+                    matched_ids.add(tool_msg.tool_call_id)
+                j += 1
+
+            if expected_ids and matched_ids == expected_ids:
+                cleaned.append(msg)
+                cleaned.extend(matched_tool_msgs)
+            else:
+                logger.warning(
+                    "[graph] node=agent_llm dropped incomplete tool_calls "
+                    "expected=%s matched=%s",
+                    expected_ids,
+                    matched_ids,
+                )
+            i = j
+        elif isinstance(msg, ToolMessage):
+            logger.warning(
+                "[graph] node=agent_llm dropped orphan ToolMessage tool_call_id=%s",
+                msg.tool_call_id,
+            )
+            i += 1
+        else:
+            cleaned.append(msg)
+            i += 1
+
+    return [*prefix, *cleaned]
+
+
+def prepare_model_messages(
+    system_msg: SystemMessage,
+    history: list[AnyMessage],
+    max_tokens: int = MAX_CONTEXT_TOKENS,
+) -> list[AnyMessage]:
+    """Build a token-bounded, tool-pair-prevention message list without modifying state history."""
+    raw_messages: list[AnyMessage] = [system_msg, *history]
+    trimmed = trim_messages(
+        raw_messages,
+        max_tokens=max_tokens,
+        token_counter="approximate",
+        strategy="last",
+        start_on="human",
+        include_system=True,
+        allow_partial=False,
+    )
+
+    if history and all(isinstance(m, SystemMessage) for m in trimmed):
+        last_human_idx = next(
+            (i for i in range(len(history) - 1, -1, -1) if isinstance(history[i], HumanMessage)),
+            None,
+        )
+        if last_human_idx is not None:
+            trimmed = [system_msg, *history[last_human_idx:]]
+        else:
+            trimmed = [system_msg, *history[-1:]]
+
+    prepared = sanitize_tool_pairs(trimmed)
+    if len(prepared) < len(raw_messages):
+        logger.info(
+            "[graph] node=agent_llm context_trimmed original=%d prepared=%d max_tokens=%d",
+            len(raw_messages),
+            len(prepared),
+            max_tokens,
+        )
+    return prepared
+
+
 def make_agent_llm_node(
     llm_with_tools: Any,
 ) -> Callable[[AgentState], Awaitable[dict[str, Any]]]:
@@ -101,7 +196,11 @@ def make_agent_llm_node(
                 system_prompt = f"{system_prompt}\n{guidance}"
                 logger.info("[graph] node=agent_llm injected_prompt=email_guidance")
 
-        prompt_messages = [SystemMessage(content=system_prompt), *messages]
+        prompt_messages = prepare_model_messages(
+            SystemMessage(content=system_prompt),
+            messages,
+            MAX_CONTEXT_TOKENS,
+        )
         response = await llm_with_tools.ainvoke(prompt_messages)
         next_step = state.get("step_count", 0) + 1
         logger.info("[graph] node=agent_llm step_count=%d", next_step)
