@@ -2,16 +2,13 @@ import logging
 import uuid
 from typing import Any
 
-from langchain.agents import create_agent
-from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
-from app.graph import build_main_graph
-from app.prompts.system import get_background_memory_task_instruction
+from app.graph import build_main_graph, build_memory_graph
 from app.schemas.chats_schema import Approval
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 
@@ -19,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 llm = None
 main_graph = None
-memory_agent = None
+memory_graph = None
 
 
 def _normalize_content(content: Any) -> str:
@@ -39,21 +36,14 @@ def _normalize_content(content: Any) -> str:
 
 #init model
 async def init_agent():
-    global llm, main_graph, memory_agent
+    global llm, main_graph, memory_graph
     llm = create_llm()
     main_graph = build_main_graph(
         llm=llm,
         tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
         checkpointer=InMemorySaver(),
     )
-    memory_agent = create_agent(
-        model=llm,
-        tools=[*MEMORY_TOOLS],
-        system_prompt=get_background_memory_task_instruction(),
-        middleware=[
-            ModelCallLimitMiddleware(run_limit=5),
-        ],
-    )
+    memory_graph = build_memory_graph(llm=llm, tools=MEMORY_TOOLS)
 
 
 async def human_in_the_loop(
@@ -149,16 +139,15 @@ async def resume_AI(content: list[Approval], thread_id: str) -> dict:
 
 # seperate ai function for background task about saving user's information
 async def save_user_information_ai(content: str):
-    if memory_agent is None:
-        logger.error("[save_user_information_ai] memory_agent is not initialized")
+    if memory_graph is None:
+        logger.error("[save_user_information_ai] memory_graph is not initialized")
         return
 
     try:
-        await memory_agent.ainvoke(
-            {"messages": [{"role": "user", "content": content}]},
-            version="v2",
+        await memory_graph.ainvoke(
+            {"messages": [HumanMessage(content=content)], "step_count": 0},
         )
-        logger.info("[save_user_information_ai] memory_agent save information")
+        logger.info("[save_user_information_ai] memory_graph saved information")
     except Exception:
         logger.exception("[save_user_information_ai] Failed to save user information")
 
