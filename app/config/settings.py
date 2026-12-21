@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     MODEL_API_KEY: str
     MODEL_NAME: str
     EMBEDDING_MODEL_NAME: str
+    POSTGRESQL_CNS: str
     
     
     model_config = SettingsConfigDict(
