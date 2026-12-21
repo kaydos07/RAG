@@ -3,7 +3,7 @@ import uuid
 from typing import Any
 
 from langchain_core.messages import HumanMessage
-from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from app.config.llm import create_llm
@@ -35,13 +35,13 @@ def _normalize_content(content: Any) -> str:
 
 
 #init model
-async def init_agent():
+async def init_agent(checkpointer: BaseCheckpointSaver):
     global llm, main_graph, memory_graph
     llm = create_llm()
     main_graph = build_main_graph(
         llm=llm,
         tools=[*LOCAL_TOOLS, *mcp_manager.lc_tools],
-        checkpointer=InMemorySaver(),
+        checkpointer=checkpointer,
     )
     memory_graph = build_memory_graph(llm=llm, tools=MEMORY_TOOLS)
 

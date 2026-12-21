@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -5,7 +6,9 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException
 
 from app.schemas.chats_schema import Approval, ChatRequest
 
+from .config.checkpointer import postgres_checkpointer_lifespan
 from .config.mcp_manager import mcp_manager
+from .config.settings import settings
 from .services.agent import (
     init_agent,
     invoke_AI,
@@ -28,11 +31,13 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger.info("[startup] Running event loop: %s", type(asyncio.get_running_loop()).__name__)
     try:
         await mcp_manager.connect()
-        await init_agent()
-        logger.info("[MCP] Loaded tools: %s", [t.name for t in mcp_manager.lc_tools])
-        yield
+        async with postgres_checkpointer_lifespan(settings.POSTGRESQL_CNS) as checkpointer:
+            await init_agent(checkpointer=checkpointer)
+            logger.info("[MCP] Loaded tools: %s", [t.name for t in mcp_manager.lc_tools])
+            yield
     finally:
         await mcp_manager.disconnect()
 
