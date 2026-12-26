@@ -13,3 +13,4 @@ personal_agent-env
 *.pyc
 __pycache__
 *.lock
+*.ruff_cache

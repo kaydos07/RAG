@@ -56,7 +56,7 @@ def save_user_information(
     
     
 #rerank doc result from embedding and BM25 query
-def reciprocal_rank_fusion(result_lists, smoothing=60) -> list:
+def _reciprocal_rank_fusion(result_lists, smoothing=60) -> list:
     scores, docs_by_key = {}, {}
     for docs in result_lists:
         for rank, doc in enumerate(docs):
@@ -153,7 +153,7 @@ async def get_user_information(
             for x in result[0]
         ]
             
-        assemble_retriever = reciprocal_rank_fusion(result_lists=[embedding_doc, BM25_doc])[:res_limit]
+        assemble_retriever = _reciprocal_rank_fusion(result_lists=[embedding_doc, BM25_doc])[:res_limit]
         
         return {
             "success": True,

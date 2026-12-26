@@ -13,7 +13,7 @@ from app.services.google_auth_service import get_google_service
 
 mcp = MCPServer("email MCP server")  
 
-def decode_data(data: str): 
+def _decode_data(data: str): 
     if not data:
         return ""
     decoded_data = urlsafe_b64decode(data + '=' * ((4 - len(data) % 4) % 4))
@@ -21,7 +21,7 @@ def decode_data(data: str):
     return utf8_data
 
 
-def load_data(payload : dict):
+def _load_data(payload : dict):
     part_string: list[str] = []
     part_html: list[str] = []
     
@@ -36,16 +36,16 @@ def load_data(payload : dict):
             for fraction in part.get("parts") or []:
                 _extract(fraction)
         elif "text/plain" in mime_type and data:
-            part_string.append(decode_data(data))
+            part_string.append(_decode_data(data))
         elif "text/html" in mime_type and data:
-            part_html.append(decode_data(data))
+            part_html.append(_decode_data(data))
             
     _extract(payload)
     return "\n".join(part_string).strip(), "\n".join(part_html).strip()
 
 
 # regex for decode html tag from a email content   (AI)
-def strip_html(html: str) -> str:
+def _strip_html(html: str) -> str:
     text = re.sub(r"<(style|script)[^>]*>.*?</\1>", " ", html, flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
@@ -53,28 +53,28 @@ def strip_html(html: str) -> str:
 ## Handle untrusted email content, prevent execution tag inside email content
 _UNTRUSTED_TAG_RE = re.compile(r"</?\s*untrusted_email_content\b[^>]*>", re.IGNORECASE)
 
-def wrap_untrusted(text: str | None) -> str:
+def _wrap_untrusted(text: str | None) -> str:
     if not text:
         return "<untrusted_email_content></untrusted_email_content>"
     sanitized = _UNTRUSTED_TAG_RE.sub("[removed_tag]", str(text))
     return f"<untrusted_email_content>{sanitized}</untrusted_email_content>"
 ##
 
-def formater(message: dict):
+def _formater(message: dict):
     message = message or {}
     payload = message.get("payload", {})
     header = {
-        head.get("name", "").lower(): wrap_untrusted(head.get("value"))
+        head.get("name", "").lower(): _wrap_untrusted(head.get("value"))
         for head in (payload.get("headers") or [])
         if head.get("name")
     }
 
-    plain_text, html_text = load_data(payload)
+    plain_text, html_text = _load_data(payload)
 
     if plain_text:
         content = plain_text
     elif html_text:
-        content = strip_html(html_text)
+        content = _strip_html(html_text)
     else:
         content = message.get("snippet")
 
@@ -82,7 +82,7 @@ def formater(message: dict):
         "success": True,
         "id": message.get("id"),
         **header,
-        "data": wrap_untrusted(content),
+        "data": _wrap_untrusted(content),
     }
 
     return response
@@ -187,7 +187,7 @@ def get_draft(
         
         service = get_google_service("gmail", "v1")
         res = service.users().drafts().get(**param).execute()
-        return formater(res.get("message"))
+        return _formater(res.get("message"))
     except HttpError as e:
         print(f"[gmail_mcp] HttpError in get_draft: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}
@@ -273,7 +273,7 @@ def get_message(
         
         service = get_google_service("gmail", "v1")
         res = service.users().messages().get(**param).execute()
-        return formater(res)
+        return _formater(res)
     except HttpError as e:
         print(f"[gmail_mcp] HttpError in get_draft: {e}", file=sys.stderr, flush=True)
         return {"success": False, "error": str(e)}

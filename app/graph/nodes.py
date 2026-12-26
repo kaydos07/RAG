@@ -73,7 +73,7 @@ def make_router_node(
     return router
 
 
-def has_recent_gmail_tool_call(messages: list[AnyMessage], window: int = 10) -> bool:
+def _has_recent_gmail_tool_call(messages: list[AnyMessage], window: int = 10) -> bool:
     """Return True if recent messages include any tool call belonging to Gmail MCP."""
     for msg in messages[-window:]:
         if isinstance(msg, ToolMessage):
@@ -87,7 +87,7 @@ def has_recent_gmail_tool_call(messages: list[AnyMessage], window: int = 10) -> 
     return False
 
 
-async def load_email_guidance() -> str | None:
+async def _load_email_guidance() -> str | None:
     """Load email_guidance from MCPManager cache (or fetch if registered)."""
     cached = mcp_manager.prompt_cache.get("email_guidance")
     if cached:
@@ -97,7 +97,7 @@ async def load_email_guidance() -> str | None:
     return None
 
 
-def sanitize_tool_pairs(messages: list[AnyMessage]) -> list[AnyMessage]:
+def _sanitize_tool_pairs(messages: list[AnyMessage]) -> list[AnyMessage]:
     """Drop orphan ToolMessages and AIMessages with incomplete ToolMessage pairs."""
     prefix: list[AnyMessage] = []
     idx = 0
@@ -146,7 +146,7 @@ def sanitize_tool_pairs(messages: list[AnyMessage]) -> list[AnyMessage]:
     return [*prefix, *cleaned]
 
 
-def prepare_model_messages(
+def _prepare_model_messages(
     system_msg: SystemMessage,
     history: list[AnyMessage],
     max_tokens: int = MAX_CONTEXT_TOKENS,
@@ -173,7 +173,7 @@ def prepare_model_messages(
         else:
             trimmed = [system_msg, *history[-1:]]
 
-    prepared = sanitize_tool_pairs(trimmed)
+    prepared = _sanitize_tool_pairs(trimmed)
     if len(prepared) < len(raw_messages):
         logger.info(
             "[graph] node=agent_llm context_trimmed original=%d prepared=%d max_tokens=%d",
@@ -192,13 +192,13 @@ def make_agent_llm_node(
     async def agent_llm(state: AgentState) -> dict[str, Any]:
         messages = state.get("messages", [])
         system_prompt = get_system_instruction()
-        if state.get("intent") in ("gmail", "mixed") or has_recent_gmail_tool_call(messages):
-            guidance = await load_email_guidance()
+        if state.get("intent") in ("gmail", "mixed") or _has_recent_gmail_tool_call(messages):
+            guidance = await _load_email_guidance()
             if guidance:
                 system_prompt = f"{system_prompt}\n{guidance}"
                 logger.info("[graph] node=agent_llm injected_prompt=email_guidance")
 
-        prompt_messages = prepare_model_messages(
+        prompt_messages = _prepare_model_messages(
             SystemMessage(content=system_prompt),
             messages,
             MAX_CONTEXT_TOKENS,

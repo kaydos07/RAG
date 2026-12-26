@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from typing import Any
@@ -9,29 +10,15 @@ from langgraph.types import Command
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
 from app.graph import build_main_graph, build_memory_graph
-from app.schemas.chats_schema import Approval
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
+from app.utils.extract_text import extract_text
 
 logger = logging.getLogger(__name__)
 
 llm = None
 main_graph = None
 memory_graph = None
-
-
-def _normalize_content(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict):
-                if block.get("type") == "text" or ("text" in block and "type" not in block):
-                    parts.append(str(block.get("text", "")))
-        return "".join(parts)
-    return str(content) if content is not None else "" 
+_background_tasks: set[asyncio.Task[Any]] = set()
 
 
 #init model
@@ -46,108 +33,97 @@ async def init_agent(checkpointer: BaseCheckpointSaver):
     memory_graph = build_memory_graph(llm=llm, tools=MEMORY_TOOLS)
 
 
-async def human_in_the_loop(
-    response: Any,
-    thread_id: str,
-    interrupts: tuple[Any, ...],
-) -> dict:
-    if interrupts:
-        review = []
-        for intr in interrupts:
-            val = getattr(intr, "value", None) or {}
-            if val.get("type") == "tool_approval":
-                review.append(
-                    {
-                        "interrupt_id": getattr(intr, "id", ""),
-                        "type": "tool_approval",
-                        "actions": val.get("actions", []),
-                    }
-                )
-        return {
-            "success": True,
-            "interrupt": True,
-            "review": review,
-            "thread_id": thread_id,
-        }
-    return {
-        "success": True,
-        "interrupt": False,
-        "content": _normalize_content(response.value["messages"][-1].content),
-        "thread_id": thread_id,
-    }
-
-
-# resolving a chat request
-async def invoke_AI(content: str, thread_id: str | None = None, user_id: str = "default") -> dict:
+def prepare_chat_stream(
+    content: str,
+    thread_id: str | None = None,
+    user_id: str = "default",
+) -> tuple[Any, dict[str, Any], dict[str, Any], str]:
+    """Validate runtime readiness and build inputs/config before starting SSE."""
     if main_graph is None:
         raise RuntimeError("Main graph is not initialized")
 
-    tid = thread_id or str(uuid.uuid4())
+    tid = (thread_id or "").strip() or str(uuid.uuid4())
     config = {"configurable": {"thread_id": tid}}
-    result = await main_graph.ainvoke(
-        {
-            "messages": [HumanMessage(content=content)],
-            "user_id": user_id,
-            "intent": "mixed",
-        },
-        config=config,
-        version="v2",
-    )
-    pending_interrupts = getattr(await main_graph.aget_state(config), "interrupts", ())
-    return await human_in_the_loop(result, tid, pending_interrupts)
+    graph_input: dict[str, Any] = {
+        "messages": [HumanMessage(content=content)],
+        "user_id": user_id,
+        "intent": "mixed",
+    }
+    return main_graph, graph_input, config, tid
 
 
-async def resume_AI(content: list[Approval], thread_id: str) -> dict:
+def _log_background_task_result(task: asyncio.Task[Any]) -> None:
+    _background_tasks.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error("[background_task] Memory extraction task failed", exc_info=exc)
+
+
+def schedule_memory_extraction(content: str) -> None:
+    """Schedule memory extraction without delaying the SSE done event."""
+    task = asyncio.create_task(_save_user_information_ai(content))
+    _background_tasks.add(task) 
+    task.add_done_callback(_log_background_task_result)
+
+
+def _extract_last_human_content(messages: list[Any]) -> str | None:
+    for msg in reversed(messages):
+        if isinstance(msg, HumanMessage):
+            text = extract_text(msg.content).strip()
+            return text or None
+    return None
+
+
+async def prepare_resume_stream(
+    thread_id: str,
+    decision: str,
+    reason: str | None = None,
+) -> tuple[Any, Command, dict[str, Any], str, str | None]:
+    """Validate thread interrupt state and build resume Command before starting SSE."""
     if main_graph is None:
         raise RuntimeError("Main graph is not initialized")
-    if not thread_id or not thread_id.strip():
-        raise ValueError("thread_id must not be empty")
-    if not content:
-        raise ValueError("Approval list must not be empty")
 
-    config = {"configurable": {"thread_id": thread_id}}
-    pending_interrupts = (await main_graph.aget_state(config)).interrupts or ()
-    if not pending_interrupts:
+    tid = thread_id.strip()
+    if not tid:
+        raise ValueError("thread_id must not be empty")
+
+    decision_norm = decision.strip().lower()
+    if decision_norm not in ("approve", "reject"):
         raise ValueError(
-            f"Thread '{thread_id}' does not exist or has no pending approval interrupt."
+            f"Invalid decision '{decision}'; expected 'approve' or 'reject'."
         )
 
-    pending_interrupt_ids = {getattr(intr, "id", "") for intr in pending_interrupts}
-    for approve in content:
-        if approve.interrupt_id not in pending_interrupt_ids:
-            raise ValueError(
-                f"Unknown interrupt_id '{approve.interrupt_id}' for thread '{thread_id}'."
-            )
-        if approve.type.strip().lower() not in ("approve", "reject"):
-            raise ValueError(
-                f"Invalid decision type '{approve.type}'; expected 'approve' or 'reject'."
-            )
+    config = {"configurable": {"thread_id": tid}}
+    state = await main_graph.aget_state(config)
+    pending_interrupts = getattr(state, "interrupts", None)
+    if not pending_interrupts:
+        raise ValueError(
+            f"Thread '{tid}' does not exist or has no pending approval interrupt."
+        )
 
-    resume_payload = {
-        approve.interrupt_id: approve.model_dump(exclude={"interrupt_id"}, exclude_none=True)
-        for approve in content
-    }
+    resume_payload: dict[str, Any] = {"type": decision_norm}
+    if reason and reason.strip():
+        resume_payload["message"] = reason.strip()
 
-    result = await main_graph.ainvoke(
-        Command(resume=resume_payload),
-        config=config,
-        version="v2",
-    )
-    remaining_interrupts = (await main_graph.aget_state(config)).interrupts or ()
-    return await human_in_the_loop(result, thread_id, remaining_interrupts)
+    state_values = getattr(state, "values", None) or {}
+    last_user_content = _extract_last_human_content(state_values.get("messages", []))
+
+    return main_graph, Command(resume=resume_payload), config, tid, last_user_content
 
 
 # seperate ai function for background task about saving user's information
-async def save_user_information_ai(content: str):
+async def _save_user_information_ai(content: str):
     if memory_graph is None:
-        logger.error("[save_user_information_ai] memory_graph is not initialized")
+        logger.error("[_save_user_information_ai] memory_graph is not initialized")
         return
 
     try:
         await memory_graph.ainvoke(
             {"messages": [HumanMessage(content=content)], "step_count": 0},
         )
-        logger.info("[save_user_information_ai] memory_graph saved information")
+        logger.info("[_save_user_information_ai] memory_graph saved information")
     except Exception:
-        logger.exception("[save_user_information_ai] Failed to save user information")
+        logger.exception("[_save_user_information_ai] Failed to save user information")
 

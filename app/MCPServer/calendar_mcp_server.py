@@ -9,7 +9,7 @@ from app.services.google_auth_service import get_google_service
 
 mcp = MCPServer("calendar MCP server")   #V3
 
-def formater(calendar: dict): 
+def _formater(calendar: dict): 
     response = {
         "Success": True,
         "id": calendar.get("id"),
@@ -46,7 +46,7 @@ async def get_event(
         items = res.get("items", [])
         if not items:
             return "There is no event on this specification date"
-        return [formater(s) for s in items]
+        return [_formater(s) for s in items]
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in list_events: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}
@@ -149,7 +149,7 @@ async def update_event(
     try:
         service = get_google_service("calendar", "v3")
         res = service.events().patch(**param).execute()
-        return formater(res)
+        return _formater(res)
     except HttpError as e:
         print(f"[calendar_mcp] HttpError in update_event: {e}", file=sys.stderr)
         return {"success": False, "error": str(e)}

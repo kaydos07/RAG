@@ -24,7 +24,7 @@ class MemoryState(TypedDict):
     step_count: int
 
 
-def make_memory_llm_node(
+def _make_memory_llm_node(
     llm_with_tools: Any,
 ) -> Callable[[MemoryState], Awaitable[dict[str, Any]]]:
     """Create the background memory extraction LLM node."""
@@ -42,7 +42,7 @@ def make_memory_llm_node(
     return memory_llm
 
 
-def should_continue_memory(state: MemoryState) -> str:
+def _should_continue_memory(state: MemoryState) -> str:
     """Route from memory_llm to memory_tools or END."""
     messages = state.get("messages", [])
     if not messages:
@@ -71,13 +71,13 @@ def build_memory_graph(
     llm_with_tools = llm.bind_tools(tool_list)
 
     graph = StateGraph(MemoryState)
-    graph.add_node("memory_llm", make_memory_llm_node(llm_with_tools))
+    graph.add_node("memory_llm", _make_memory_llm_node(llm_with_tools))
     graph.add_node("memory_tools", ToolNode(tool_list))
 
     graph.add_edge(START, "memory_llm")
     graph.add_conditional_edges(
         "memory_llm",
-        should_continue_memory,
+        _should_continue_memory,
         {
             "memory_tools": "memory_tools",
             END: END,

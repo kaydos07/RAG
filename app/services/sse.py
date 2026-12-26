@@ -8,6 +8,8 @@ from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
+from app.utils.extract_text import extract_text
+
 logger = logging.getLogger(__name__)
 
 SSE_HEADERS: dict[str, str] = {
@@ -23,22 +25,8 @@ def format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json_str}\n\n"
 
 
-def extract_text(content: Any) -> str:
-    """Extract plain text from a LangChain message content field."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and item.get("text") is not None:
-                parts.append(str(item["text"]))
-        return "".join(parts)
-    return ""
 
-
-def normalize_interrupt_actions(raw_actions: Any) -> list[dict[str, Any]]:
+def _normalize_interrupt_actions(raw_actions: Any) -> list[dict[str, Any]]:
     """Normalize hitl_gate interrupt actions to {'tool': ..., 'args': {...}}."""
     if not isinstance(raw_actions, (list, tuple)):
         return []
@@ -96,7 +84,7 @@ async def stream_agent_events(
                 for item in items:
                     payload = getattr(item, "value", item)
                     if isinstance(payload, dict):
-                        actions.extend(normalize_interrupt_actions(payload.get("actions", [])))
+                        actions.extend(_normalize_interrupt_actions(payload.get("actions", [])))
                 interrupted = True
                 yield format_sse("interrupt", {"thread_id": thread_id, "actions": actions})
 
