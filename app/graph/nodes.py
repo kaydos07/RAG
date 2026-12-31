@@ -15,7 +15,9 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from app.config.mcp_manager import mcp_manager
+from app.config.settings import settings
 from app.prompts.system import get_router_instruction, get_system_instruction
+from app.services.user_profile import get_user_profile
 
 from .state import AgentState
 
@@ -33,15 +35,15 @@ class RouterOutput(BaseModel):
 
 
 async def load_profile(state: AgentState) -> dict[str, Any]:
-    """Ensure a default user profile exists and reset step_count for each turn."""
-    updates: dict[str, Any] = {"step_count": 0}
-    if not state.get("user_profile"):
-        updates["user_profile"] = {
-            "user_id": state.get("user_id", "default"),
-            "timezone": "Asia/Ho_Chi_Minh",
-        }
-    logger.info("[graph] node=load_profile step_count=0")
-    return updates
+    """Always reload the latest user profile from DB and reset step_count for each turn."""
+    resolved_user_id = (state.get("user_id") or "").strip() or settings.DEFAULT_USER_ID
+    profile = await get_user_profile(resolved_user_id)
+    logger.info("[graph] node=load_profile user_id=%s step_count=0", resolved_user_id)
+    return {
+        "step_count": 0,
+        "user_id": resolved_user_id,
+        "user_profile": profile,
+    }
 
 
 def make_router_node(
@@ -191,7 +193,7 @@ def make_agent_llm_node(
 
     async def agent_llm(state: AgentState) -> dict[str, Any]:
         messages = state.get("messages", [])
-        system_prompt = get_system_instruction()
+        system_prompt = get_system_instruction(profile=state.get("user_profile"))
         if state.get("intent") in ("gmail", "mixed") or _has_recent_gmail_tool_call(messages):
             guidance = await _load_email_guidance()
             if guidance:
