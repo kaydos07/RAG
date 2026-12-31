@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+from app.schemas.memory import MemoryCategory, format_memory_categories_for_prompt
+
 
 def _current_time_parts() -> tuple[datetime, str]:
     now = datetime.now(timezone(timedelta(hours=7)))
@@ -18,14 +20,8 @@ def get_system_instruction() -> str:
     Each answer should not be prensented in markdown type but in chatting type. You should analyze given information from tool and generate answer in chatting format.
     Every information recieving from tool is true and you should base on that to answer. Do not change the information or make conclusion on your own if there is lack information. 
     
-    Request that need information about me to perform, you should fetch for my information, it is split into 7 category:
-        + identity: legal detail, contact information, digital footprint, medical/emergency information
-        + education_credentials: school and university relation, certificate
-        + skill_knowledge: tech stack, hard skill, soft skill
-        + project_experience: club, project, contest
-        + goals_plan_schedule: deadline, goal, timetable, schedule
-        + personal_life_preference_network: habits, biological clock, style, family and relation
-        + assets_environment_Finance: current digital plan and subscription, my laptop setting, personal financial
+    Request that need information about me to perform, you should fetch for my information, it is split into {len(MemoryCategory)} categories:
+{format_memory_categories_for_prompt()}
     
     Current date and time: {current_time_str} (Timezone: Asia/Ho_Chi_Minh, UTC+07:00).
     When calling tools, always infer missing years/dates relative to this current time.
@@ -40,13 +36,7 @@ def get_background_memory_task_instruction() -> str:
         Current date and time: {current_time_str} (Timezone: Asia/Ho_Chi_Minh, UTC+07:00).
 
         Allowed categories (use EXACT enum values):
-        - "identity"
-        - "education_credentials"
-        - "skill_knowledge"
-        - "project_experience"
-        - "goals_plan_schedule"
-        - "personal_life_preference_network"
-        - "assets_environment_finance"
+{format_memory_categories_for_prompt()}
 
         STRICT 3-STEP WORKFLOW:
 

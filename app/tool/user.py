@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
 import bm25s
 from langchain.tools import tool
@@ -8,16 +8,8 @@ from pyvi import ViTokenizer
 
 from app.config.database import supabase
 from app.config.llm import embedding
+from app.schemas.memory import MemoryCategory
 
-memory_category = Literal[
-    "identity",
-    "education_credentials",
-    "skill_knowledge",
-    "project_experience",
-    "goals_plan_schedule",
-    "personal_life_preference_network",
-    "assets_environment_finance"
-]
 vietnamese_stopword = [
     "và", "hoặc", "nhưng", "mà", "thì", "là", "của", "với", "cho",
     "vì", "bởi", "nên", "nếu", "tuy", "để", "như", "rằng",
@@ -31,17 +23,18 @@ vietnamese_stopword = [
 
 @tool
 def save_user_information(
-    category: Annotated[memory_category, Field(description="Category of this user information")],
+    category: Annotated[MemoryCategory, Field(description="Category of this user information")],
     information: Annotated[str, Field(description="Short 1-2 sentence fact containing exactly 1 unique piece of information about the user")],
 ):
     """Save new information about user for further task in need."""
     
     try:
+        category_value = MemoryCategory(category).value
         embedded_content = embedding(information, "RETRIEVAL_DOCUMENT")
         (
             supabase.table("user_memories")
             .insert({
-                "category": category,
+                "category": category_value,
                 "content": information,
                 "embedding": embedded_content,
             })
@@ -69,13 +62,13 @@ def _reciprocal_rank_fusion(result_lists, smoothing=60) -> list:
     
 @tool
 async def get_user_information(
-    category: Annotated[memory_category, Field(description="""
+    category: Annotated[MemoryCategory, Field(description="""
                                                Exact memory category to search within. 
                                                Choose the single most relevant category for the user fact
                                             """)],
     keyword: Annotated[str, Field(description="""
                                 Short, focused search phrase or keywords (2-6 words) describing the topic.
-                                (e.g., 'nhạc yêu thích', 'email Hoàng Huy', 'ngành học').
+                                (e.g., 'nhạc yêu thích', 'email đồng nghiệp', 'ngành học').
                                 Do not pass a full conversational sentence. 
                             """)] = "",
     res_limit: Annotated[int, Field(
@@ -96,12 +89,13 @@ async def get_user_information(
         notice if no relevant records exist in that category.
     """
     try:
+        category_value = MemoryCategory(category).value
         const_k = max(round(res_limit * 1.5), 5)    
         
         docs = (
             supabase.table("user_memories")
                 .select("content")
-                .eq("category", category)
+                .eq("category", category_value)
                 .eq("status", "Still true")
                 .execute()
         )
@@ -136,7 +130,7 @@ async def get_user_information(
         embedded_content = embedding(keyword, "RETRIEVAL_QUERY")
         embedding_query = (
             supabase.rpc("get_personal_information",{
-                    "category_query": category,
+                    "category_query": category_value,
                     "res_limit": const_k,
                     "embedding_query": embedded_content
                 })
@@ -166,17 +160,17 @@ async def get_user_information(
     
 @tool
 async def get_all_user_information(
-    category: Annotated[memory_category, Field(description="Category of this user information")]
+    category: Annotated[MemoryCategory, Field(description="Category of this user information")]
 ):
     """
         get all user personal information belong to a specific category
     """
     try:
-        
+        category_value = MemoryCategory(category).value
         docs = (
             supabase.table("user_memories")
                 .select("id, content")
-                .eq("category", category)
+                .eq("category", category_value)
                 .eq("status", "Still true")
                 .execute()
         )
