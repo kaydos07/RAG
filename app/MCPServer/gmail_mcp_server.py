@@ -298,10 +298,10 @@ def email_guidance() -> str:
         - Do NOT invent specific details the user did not provide (such as exact hours, venues, or attachments). If a detail is unspecified, phrase it smoothly as an open suggestion (e.g., asking the recipient for a convenient time).
 
         3. Context-Aware Tone & Pronouns:
-        - Write in the clear, natural, and articulate style of an undergraduate university student.
+        - Write in a clear, natural, and professional style adapted to the user's context and communication preferences.
         - Adapt formality and Vietnamese pronouns strictly to the recipient:
         * Formal (lecturers, seniors, recruiters, organizations): Respectful and polite. Greeting "Kính gửi [Danh xưng + Tên],", refer to self as "em", sign-off "Trân trọng,".
-        * Peer / Friendly (friends, classmates): Warm, natural, and polite without sloppy chat slang. Greeting "Chào [Tên],", use "mìnB1- bạn" (unless the user specifies otherwise), sign-off "Thân mến," or "Hẹn gặp lại,".
+        * Peer / Friendly (friends, classmates): Warm, natural, and polite without sloppy chat slang. Greeting "Chào [Tên],", use "mình - bạn" (unless the user specifies otherwise), sign-off "Thân mến," or "Hẹn gặp lại,".
 
         4. Structure & Length:
         - Do NOT write abrupt 1-2 sentence emails. Target 81-150 words across 1-4 concise, well-connected paragraphs unless the user explicitly asks for a shorter or longer email.

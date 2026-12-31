@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     MODEL_NAME: str
     EMBEDDING_MODEL_NAME: str
     POSTGRESQL_CNS: str
+    DEFAULT_USER_ID: str = "default"
     
     
     model_config = SettingsConfigDict(

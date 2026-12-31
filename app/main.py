@@ -55,7 +55,7 @@ async def answer(req: ChatRequest):
         graph, graph_input, config, thread_id = prepare_chat_stream(
             req.content,
             req.thread_id,
-            user_id="default",
+            user_id=settings.DEFAULT_USER_ID,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e

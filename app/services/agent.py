@@ -9,6 +9,7 @@ from langgraph.types import Command
 
 from app.config.llm import create_llm
 from app.config.mcp_manager import mcp_manager
+from app.config.settings import settings
 from app.graph import build_main_graph, build_memory_graph
 from app.tool.tool_map import LOCAL_TOOLS, MEMORY_TOOLS
 from app.utils.extract_text import extract_text
@@ -36,17 +37,18 @@ async def init_agent(checkpointer: BaseCheckpointSaver):
 def prepare_chat_stream(
     content: str,
     thread_id: str | None = None,
-    user_id: str = "default",
+    user_id: str | None = None,
 ) -> tuple[Any, dict[str, Any], dict[str, Any], str]:
     """Validate runtime readiness and build inputs/config before starting SSE."""
     if main_graph is None:
         raise RuntimeError("Main graph is not initialized")
 
+    resolved_user_id = (user_id or "").strip() or settings.DEFAULT_USER_ID
     tid = (thread_id or "").strip() or str(uuid.uuid4())
     config = {"configurable": {"thread_id": tid}}
     graph_input: dict[str, Any] = {
         "messages": [HumanMessage(content=content)],
-        "user_id": user_id,
+        "user_id": resolved_user_id,
         "intent": "mixed",
     }
     return main_graph, graph_input, config, tid
