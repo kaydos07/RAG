@@ -7,7 +7,8 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas.chats_schema import ChatRequest, ResumeRequest
 
-from .config.checkpointer import postgres_checkpointer_lifespan
+from .config.checkpointer import create_checkpointer
+from .config.database import db_pool_lifespan
 from .config.mcp_manager import mcp_manager
 from .config.settings import settings
 from .services.agent import (
@@ -36,7 +37,8 @@ async def lifespan(app: FastAPI):
     logger.info("[startup] Running event loop: %s", type(asyncio.get_running_loop()).__name__)
     try:
         await mcp_manager.connect()
-        async with postgres_checkpointer_lifespan(settings.POSTGRESQL_CNS) as checkpointer:
+        async with db_pool_lifespan(settings.POSTGRESQL_CNS) as pool:
+            checkpointer = await create_checkpointer(pool)
             await init_agent(checkpointer=checkpointer)
             logger.info("[MCP] Loaded tools: %s", [t.name for t in mcp_manager.lc_tools])
             yield
