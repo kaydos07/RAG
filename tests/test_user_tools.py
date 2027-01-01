@@ -1,4 +1,6 @@
+import ast
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -6,6 +8,7 @@ from psycopg.rows import dict_row
 
 import app.tool.user as user_tools
 from app.schemas.memory import MemoryCategory
+from app.utils.vietnamese_fts import tokenize_vietnamese_for_fts
 
 
 class _FakeCursor:
@@ -77,7 +80,46 @@ def _install_fake_db(
     return calls, lifecycle
 
 
-async def test_save_user_information_inserts_parameterized_pgvector(
+def test_tokenize_vietnamese_for_fts_preserves_compounds_and_filters_punctuation() -> None:
+    result = tokenize_vietnamese_for_fts(
+        "Tôi là sinh viên công nghệ thông tin! 'quote' \\slash & | : * ____"
+    )
+    tokens = result.split()
+
+    assert "sinh_viên" in tokens
+    assert "công_nghệ" in tokens
+    assert "thông_tin" in tokens
+    assert "tôi" not in tokens
+    assert "là" not in tokens
+    for bad in ("'", "\\", "!", "&", "|", ":", "*"):
+        assert bad not in result
+    assert all(not tok.startswith("_") and not tok.endswith("_") for tok in tokens)
+
+
+def test_tokenize_vietnamese_for_fts_stopword_fallback_and_empty() -> None:
+    all_stopwords = tokenize_vietnamese_for_fts("tôi là của và")
+    assert all_stopwords == "tôi là của và"
+
+    assert tokenize_vietnamese_for_fts("") == ""
+    assert tokenize_vietnamese_for_fts("   ! & | : ' \\ *   ") == ""
+
+
+def test_user_tools_module_has_no_bm25s_or_in_memory_rrf() -> None:
+    source = Path(user_tools.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    imported_names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported_names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_names.append(node.module)
+
+    assert not any(name == "bm25s" or name.startswith("bm25s.") for name in imported_names)
+    assert not hasattr(user_tools, "_reciprocal_rank_fusion")
+
+
+async def test_save_user_information_inserts_tokenized_content_and_pgvector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert user_tools.save_user_information.coroutine is not None
@@ -91,25 +133,28 @@ async def test_save_user_information_inserts_parameterized_pgvector(
 
     monkeypatch.setattr(user_tools, "embedding", fake_embedding)
 
+    fact = "Tôi là sinh viên công nghệ thông tin."
     result = await user_tools.save_user_information.ainvoke(
         {
-            "category": MemoryCategory.SKILL_KNOWLEDGE.value,
-            "information": "Người dùng dùng FastAPI và PostgreSQL.",
+            "category": MemoryCategory.EDUCATION_CREDENTIALS.value,
+            "information": fact,
         }
     )
 
     assert result == {"success": True, "message": "successfully save user's information"}
-    assert embed_calls == [("Người dùng dùng FastAPI và PostgreSQL.", "RETRIEVAL_DOCUMENT")]
+    assert embed_calls == [(fact, "RETRIEVAL_DOCUMENT")]
     assert lifecycle == ["enter", "exit"]
     assert len(calls) == 1
     query, params, row_factory = calls[0]
     assert (
         query
-        == "INSERT INTO user_memories (category, content, embedding) VALUES (%s, %s, %s::vector)"
+        == "INSERT INTO user_memories (category, content, tokenized_content, embedding) "
+        "VALUES (%s, %s, %s, %s::vector)"
     )
     assert params == (
-        "skill_knowledge",
-        "Người dùng dùng FastAPI và PostgreSQL.",
+        "education_credentials",
+        fact,
+        tokenize_vietnamese_for_fts(fact),
         "[0.1,0.25,-0.5]",
     )
     assert row_factory is None
@@ -132,113 +177,147 @@ async def test_save_user_information_handles_db_error(
     assert "insert failed" in result["error"]
 
 
-async def test_get_user_information_empty_category(
+async def test_get_user_information_empty_keyword_uses_limit_query(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls, lifecycle = _install_fake_db(monkeypatch, [[]])
-
-    def unexpected_embedding(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("embedding should not be called when category is empty")
-
-    monkeypatch.setattr(user_tools, "embedding", unexpected_embedding)
-
-    result = await user_tools.get_user_information.ainvoke(
-        {
-            "category": MemoryCategory.IDENTITY.value,
-            "keyword": "địa chỉ",
-        }
+    calls, lifecycle = _install_fake_db(
+        monkeypatch,
+        [
+            [{"content": "fact 0"}, {"content": "fact 1"}],
+            [],
+        ],
     )
-
-    assert result == {"success": True, "content": "this category has no valuable content"}
-    assert lifecycle == ["enter", "exit"]
-    assert len(calls) == 1
-    query, params, row_factory = calls[0]
-    assert query == "SELECT content FROM user_memories WHERE category = %s AND status = 'Still true'"
-    assert params == ("identity",)
-    assert row_factory is dict_row
-
-
-async def test_get_user_information_empty_keyword_skips_embedding_and_rpc(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    rows = [{"content": f"fact {i}"} for i in range(8)]
-    calls, lifecycle = _install_fake_db(monkeypatch, [rows])
 
     def unexpected_embedding(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("embedding should not be called when keyword is empty")
 
     monkeypatch.setattr(user_tools, "embedding", unexpected_embedding)
 
-    result = await user_tools.get_user_information.ainvoke(
+    found = await user_tools.get_user_information.ainvoke(
         {
             "category": MemoryCategory.PERSONAL_LIFE_PREFERENCE_NETWORK.value,
-            "keyword": "",
+            "keyword": "   ",
             "res_limit": 2,
         }
     )
+    empty = await user_tools.get_user_information.ainvoke(
+        {
+            "category": MemoryCategory.IDENTITY.value,
+            "keyword": "",
+            "res_limit": 3,
+        }
+    )
 
-    assert result == {"success": True, "content": "fact 0\nfact 1\nfact 2\nfact 3\nfact 4"}
-    assert lifecycle == ["enter", "exit"]
-    assert len(calls) == 1
+    assert found == {"success": True, "content": "fact 0\nfact 1"}
+    assert empty == {"success": True, "content": "this category has no valuable content"}
+    assert lifecycle == ["enter", "exit", "enter", "exit"]
+    assert len(calls) == 2
+
+    assert (
+        calls[0][0]
+        == "SELECT content FROM user_memories "
+        "WHERE category = %s AND status = 'Still true' "
+        "ORDER BY updated_at DESC, id DESC LIMIT %s"
+    )
+    assert calls[0][1] == ("personal_life_preference_network", 2)
+    assert calls[0][2] is dict_row
+    assert calls[1][1] == ("identity", 3)
 
 
-async def test_get_user_information_hybrid_search_uses_named_rpc_args(
+async def test_get_user_information_single_hybrid_rpc_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    initial_rows = [
-        {"content": "Người dùng thích nhạc jazz buổi tối"},
-        {"content": "Người dùng thường uống cà phê đen"},
-        {"content": "Người dùng thích nhạc cổ điển khi làm việc"},
-    ]
     rpc_rows = [
-        {"content": "Người dùng thích nhạc cổ điển khi làm việc"},
-        {"content": "Người dùng thích nhạc jazz buổi tối"},
+        {
+            "id": 1,
+            "category": "education_credentials",
+            "content": "Người dùng là sinh viên công nghệ thông tin",
+            "fts_rank": 1,
+            "vec_rank": 1,
+            "rrf_score": 0.0327868852,
+        },
+        {
+            "id": 2,
+            "category": "education_credentials",
+            "content": "Quan tâm tới hệ thống phân tán",
+            "fts_rank": None,
+            "vec_rank": 2,
+            "rrf_score": 0.0161290322,
+        },
     ]
-    calls, lifecycle = _install_fake_db(monkeypatch, [initial_rows, rpc_rows])
+    calls, lifecycle = _install_fake_db(monkeypatch, [rpc_rows])
     embed_calls: list[tuple[str, str]] = []
 
     def fake_embedding(content: str, task_type: str) -> list[float]:
         embed_calls.append((content, task_type))
-        assert lifecycle == ["enter", "exit"]
+        assert lifecycle == []
         return [0.2, -0.4, 0.8]
 
     monkeypatch.setattr(user_tools, "embedding", fake_embedding)
 
+    keyword = "sinh viên công nghệ"
     result = await user_tools.get_user_information.ainvoke(
         {
-            "category": MemoryCategory.PERSONAL_LIFE_PREFERENCE_NETWORK.value,
-            "keyword": "nhạc yêu thích",
+            "category": MemoryCategory.EDUCATION_CREDENTIALS.value,
+            "keyword": keyword,
             "res_limit": 2,
         }
     )
 
-    assert result["success"] is True
-    lines = result["content"].splitlines()
-    assert len(lines) == 2
-    assert set(lines) == {
-        "Người dùng thích nhạc jazz buổi tối",
-        "Người dùng thích nhạc cổ điển khi làm việc",
+    assert result == {
+        "success": True,
+        "content": (
+            "Người dùng là sinh viên công nghệ thông tin\n"
+            "Quan tâm tới hệ thống phân tán"
+        ),
     }
-    assert embed_calls == [("nhạc yêu thích", "RETRIEVAL_QUERY")]
-    assert lifecycle == ["enter", "exit", "enter", "exit"]
-    assert len(calls) == 2
+    assert embed_calls == [(keyword, "RETRIEVAL_QUERY")]
+    assert lifecycle == ["enter", "exit"]
+    assert len(calls) == 1
 
-    select_query, select_params, select_rf = calls[0]
-    assert (
-        select_query
-        == "SELECT content FROM user_memories WHERE category = %s AND status = 'Still true'"
-    )
-    assert select_params == ("personal_life_preference_network",)
-    assert select_rf is dict_row
-
-    rpc_query, rpc_params, rpc_rf = calls[1]
+    rpc_query, rpc_params, rpc_rf = calls[0]
     assert (
         rpc_query
-        == "SELECT content FROM get_personal_information("
-        "category_query => %s, res_limit => %s, embedding_query => %s::vector)"
+        == "SELECT id, category, content, fts_rank, vec_rank, rrf_score "
+        "FROM public.hybrid_search_user_memories("
+        "query_text => %s, "
+        "query_embedding => %s::vector, "
+        "category_filter => %s, "
+        "match_count => %s, "
+        "rrf_k => %s)"
     )
-    assert rpc_params == ("personal_life_preference_network", 5, "[0.2,-0.4,0.8]")
+    assert rpc_params == (
+        tokenize_vietnamese_for_fts(keyword),
+        "[0.2,-0.4,0.8]",
+        "education_credentials",
+        2,
+        60,
+    )
     assert rpc_rf is dict_row
+
+
+async def test_get_user_information_empty_rpc_result_and_db_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_db(monkeypatch, [[], RuntimeError("rpc failed")])
+    monkeypatch.setattr(user_tools, "embedding", lambda _c, _t: [0.5, 0.5])
+
+    empty_res = await user_tools.get_user_information.ainvoke(
+        {
+            "category": MemoryCategory.IDENTITY.value,
+            "keyword": "địa chỉ",
+        }
+    )
+    err_res = await user_tools.get_user_information.ainvoke(
+        {
+            "category": MemoryCategory.IDENTITY.value,
+            "keyword": "địa chỉ",
+        }
+    )
+
+    assert empty_res == {"success": True, "content": "this category has no valuable content"}
+    assert err_res["success"] is False
+    assert "rpc failed" in err_res["error"]
 
 
 async def test_get_all_user_information_returns_records_and_empty(
