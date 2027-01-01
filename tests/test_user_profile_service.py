@@ -8,6 +8,7 @@ import pytest
 from psycopg.rows import dict_row
 
 import app.config.checkpointer as checkpointer_mod
+import app.config.database as database_mod
 import app.services.user_profile as profile_service
 
 
@@ -174,7 +175,7 @@ async def test_get_user_profile_standalone_connection_success_and_error(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(profile_service, "get_db_pool", lambda: None)
+    monkeypatch.setattr(database_mod, "get_db_pool", lambda: None)
     calls: list[tuple[str, tuple[Any, ...], Any]] = []
     connect_kwargs: list[dict[str, Any]] = []
 

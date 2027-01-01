@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from app.config.checkpointer import get_db_pool
+from app.config.database import get_db_connection
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -90,18 +90,12 @@ async def get_user_profile(
 ) -> dict[str, Any]:
     """Fetch the latest user_profile row asynchronously without in-memory caching."""
     resolved_user_id = (user_id or "").strip() or settings.DEFAULT_USER_ID
-    active_pool = pool if pool is not None else get_db_pool()
-
     try:
-        if active_pool is not None:
-            async with active_pool.connection() as conn:
+        if pool is not None:
+            async with pool.connection() as conn:
                 row = await _fetch_profile_row(conn, resolved_user_id)
         else:
-            async with await psycopg.AsyncConnection.connect(
-                settings.POSTGRESQL_CNS,
-                autocommit=True,
-                prepare_threshold=0,
-            ) as conn:
+            async with get_db_connection() as conn:
                 row = await _fetch_profile_row(conn, resolved_user_id)
     except Exception as exc:
         logger.warning(

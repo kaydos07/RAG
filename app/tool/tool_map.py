@@ -1,4 +1,3 @@
-# from .event import save_event
 from .user import (
     get_all_user_information,
     get_user_information,

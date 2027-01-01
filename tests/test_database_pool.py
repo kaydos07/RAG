@@ -1,28 +1,31 @@
+import ast
 import importlib
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
-import supabase as supabase_pkg
 
 import app.config.checkpointer as checkpointer_mod
 import app.config.database as database_mod
 
 
-def test_import_database_does_not_call_supabase_create_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[tuple[Any, ...]] = []
+def test_database_module_has_no_supabase_dependency() -> None:
+    source = Path(database_mod.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
 
-    def fake_create_client(*args: Any, **kwargs: Any) -> Any:
-        calls.append((args, kwargs))
-        return object()
+    imported_names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported_names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_names.append(node.module)
 
-    monkeypatch.setattr(supabase_pkg, "create_client", fake_create_client)
+    assert not any(name == "supabase" or name.startswith("supabase.") for name in imported_names)
 
     reloaded = importlib.reload(database_mod)
-
-    assert calls == []
+    assert not hasattr(reloaded, "supabase")
+    assert not hasattr(reloaded, "_LazySupabaseClient")
     assert reloaded.get_db_pool() is None
 
 

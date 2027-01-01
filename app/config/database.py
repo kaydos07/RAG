@@ -70,25 +70,3 @@ async def get_db_connection() -> AsyncGenerator[psycopg.AsyncConnection[Any]]:
         prepare_threshold=0,
     ) as conn:
         yield conn
-
-
-# Temporary lazy proxy - remove in T-03
-class _LazySupabaseClient:
-    """Defer sync Supabase client initialization until first attribute access."""
-
-    def __init__(self) -> None:
-        self._client: Any | None = None
-
-    def _get_client(self) -> Any:
-        if self._client is None:
-            from supabase import create_client
-
-            self._client = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
-        return self._client
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._get_client(), name)
-
-
-# Temporary lazy proxy - remove in T-03
-supabase: Any = _LazySupabaseClient()
