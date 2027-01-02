@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from pydantic import Field
 
 from app.config.database import get_db_connection
-from app.config.llm import embedding
+from app.config.llm import aembedding
 from app.schemas.memory import MemoryCategory
 from app.utils.vietnamese_fts import tokenize_vietnamese_for_fts
 
@@ -38,7 +38,7 @@ async def save_user_information(
     try:
         category_value = MemoryCategory(category).value
         tokenized_content = tokenize_vietnamese_for_fts(information)
-        embedded_content = embedding(information, "RETRIEVAL_DOCUMENT")
+        embedded_content = await aembedding(information, "RETRIEVAL_DOCUMENT")
         vector_literal = _format_pgvector(embedded_content)
         async with get_db_connection() as conn, conn.cursor() as cur:
             await cur.execute(
@@ -115,7 +115,7 @@ async def get_user_information(
             }
 
         tokenized_query = tokenize_vietnamese_for_fts(cleaned_keyword)
-        embedded_content = embedding(cleaned_keyword, "RETRIEVAL_QUERY")
+        embedded_content = await aembedding(cleaned_keyword, "RETRIEVAL_QUERY")
         vector_literal = _format_pgvector(embedded_content)
 
         async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:

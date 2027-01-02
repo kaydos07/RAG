@@ -117,6 +117,7 @@ def test_user_tools_module_has_no_bm25s_or_in_memory_rrf() -> None:
 
     assert not any(name == "bm25s" or name.startswith("bm25s.") for name in imported_names)
     assert not hasattr(user_tools, "_reciprocal_rank_fusion")
+    assert not hasattr(user_tools, "embedding")
 
 
 async def test_save_user_information_inserts_tokenized_content_and_pgvector(
@@ -127,11 +128,11 @@ async def test_save_user_information_inserts_tokenized_content_and_pgvector(
     calls, lifecycle = _install_fake_db(monkeypatch, [None])
     embed_calls: list[tuple[str, str]] = []
 
-    def fake_embedding(content: str, task_type: str) -> list[float]:
+    async def fake_aembedding(content: str, task_type: str) -> list[float]:
         embed_calls.append((content, task_type))
         return [0.1, 0.25, -0.5]
 
-    monkeypatch.setattr(user_tools, "embedding", fake_embedding)
+    monkeypatch.setattr(user_tools, "aembedding", fake_aembedding)
 
     fact = "Tôi là sinh viên công nghệ thông tin."
     result = await user_tools.save_user_information.ainvoke(
@@ -163,8 +164,11 @@ async def test_save_user_information_inserts_tokenized_content_and_pgvector(
 async def test_save_user_information_handles_db_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    async def fake_aembedding(_c: str, _t: str) -> list[float]:
+        return [0.0, 1.0]
+
     _install_fake_db(monkeypatch, [RuntimeError("insert failed")])
-    monkeypatch.setattr(user_tools, "embedding", lambda _c, _t: [0.0, 1.0])
+    monkeypatch.setattr(user_tools, "aembedding", fake_aembedding)
 
     result = await user_tools.save_user_information.ainvoke(
         {
@@ -188,10 +192,10 @@ async def test_get_user_information_empty_keyword_uses_limit_query(
         ],
     )
 
-    def unexpected_embedding(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("embedding should not be called when keyword is empty")
+    async def unexpected_aembedding(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("aembedding should not be called when keyword is empty")
 
-    monkeypatch.setattr(user_tools, "embedding", unexpected_embedding)
+    monkeypatch.setattr(user_tools, "aembedding", unexpected_aembedding)
 
     found = await user_tools.get_user_information.ainvoke(
         {
@@ -248,12 +252,12 @@ async def test_get_user_information_single_hybrid_rpc_call(
     calls, lifecycle = _install_fake_db(monkeypatch, [rpc_rows])
     embed_calls: list[tuple[str, str]] = []
 
-    def fake_embedding(content: str, task_type: str) -> list[float]:
+    async def fake_aembedding(content: str, task_type: str) -> list[float]:
         embed_calls.append((content, task_type))
         assert lifecycle == []
         return [0.2, -0.4, 0.8]
 
-    monkeypatch.setattr(user_tools, "embedding", fake_embedding)
+    monkeypatch.setattr(user_tools, "aembedding", fake_aembedding)
 
     keyword = "sinh viên công nghệ"
     result = await user_tools.get_user_information.ainvoke(
@@ -299,8 +303,11 @@ async def test_get_user_information_single_hybrid_rpc_call(
 async def test_get_user_information_empty_rpc_result_and_db_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    async def fake_aembedding(_c: str, _t: str) -> list[float]:
+        return [0.5, 0.5]
+
     _install_fake_db(monkeypatch, [[], RuntimeError("rpc failed")])
-    monkeypatch.setattr(user_tools, "embedding", lambda _c, _t: [0.5, 0.5])
+    monkeypatch.setattr(user_tools, "aembedding", fake_aembedding)
 
     empty_res = await user_tools.get_user_information.ainvoke(
         {
