@@ -1,81 +1,86 @@
+import logging
+from collections.abc import Sequence
 from typing import Annotated
 
-import bm25s
 from langchain.tools import tool
-from langchain_core.documents import Document
+from psycopg.rows import dict_row
 from pydantic import Field
-from pyvi import ViTokenizer
 
-from app.config.database import supabase
-from app.config.llm import embedding
+from app.config.database import get_db_connection
+from app.config.llm import aembedding
 from app.schemas.memory import MemoryCategory
+from app.utils.vietnamese_fts import tokenize_vietnamese_for_fts
 
-vietnamese_stopword = [
-    "và", "hoặc", "nhưng", "mà", "thì", "là", "của", "với", "cho",
-    "vì", "bởi", "nên", "nếu", "tuy", "để", "như", "rằng",
-    "đã", "đang", "sẽ", "vẫn", "cũng", "cứ", "rất", "lắm",
-    "các", "những", "này", "kia", "ấy", "đó", "đây", "đấy", "nọ", "nào",
-    "tôi", "mình", "tớ", "tao", "bạn", "cậu", "mày", "nó", "hắn",
-    "à", "ạ", "nhé", "nhỉ", "nha", "ơi", "chứ", "vậy", "thôi", "kìa",
-    "gì", "đâu"
-]
+logger = logging.getLogger(__name__)
+
+DEFAULT_RRF_K = 60
+
+
+def _format_pgvector(values: Sequence[float]) -> str:
+    """Format a sequence of floats as a pgvector literal string."""
+    return "[" + ",".join(str(float(v)) for v in values) + "]"
 
 
 @tool
-def save_user_information(
+async def save_user_information(
     category: Annotated[MemoryCategory, Field(description="Category of this user information")],
-    information: Annotated[str, Field(description="Short 1-2 sentence fact containing exactly 1 unique piece of information about the user")],
+    information: Annotated[
+        str,
+        Field(
+            description=(
+                "Short 1-2 sentence fact containing exactly 1 unique piece of information "
+                "about the user"
+            )
+        ),
+    ],
 ):
     """Save new information about user for further task in need."""
-    
     try:
         category_value = MemoryCategory(category).value
-        embedded_content = embedding(information, "RETRIEVAL_DOCUMENT")
-        (
-            supabase.table("user_memories")
-            .insert({
-                "category": category_value,
-                "content": information,
-                "embedding": embedded_content,
-            })
-            .execute()
-        )
+        tokenized_content = tokenize_vietnamese_for_fts(information)
+        embedded_content = await aembedding(information, "RETRIEVAL_DOCUMENT")
+        vector_literal = _format_pgvector(embedded_content)
+        async with get_db_connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "INSERT INTO user_memories (category, content, tokenized_content, embedding) "
+                "VALUES (%s, %s, %s, %s::vector)",
+                (category_value, information, tokenized_content, vector_literal),
+            )
         return {"success": True, "message": "successfully save user's information"}
     except Exception as e:
-        print(f"[save_user_information] error: {e}")
+        logger.exception("[save_user_information] error")
         return {"success": False, "error": f"Cannot save user's information: {e}"}
-    
 
-    
-    
-#rerank doc result from embedding and BM25 query
-def _reciprocal_rank_fusion(result_lists, smoothing=60) -> list:
-    scores, docs_by_key = {}, {}
-    for docs in result_lists:
-        for rank, doc in enumerate(docs):
-            key = doc.page_content
-            docs_by_key[key] = doc
-            scores[key] = scores.get(key, 0) + 1 / (smoothing + rank)
-    ranked = sorted(scores, key=scores.get, reverse=True)
-    return [docs_by_key[key] for key in ranked]
-    
-    
+
 @tool
 async def get_user_information(
-    category: Annotated[MemoryCategory, Field(description="""
-                                               Exact memory category to search within. 
+    category: Annotated[
+        MemoryCategory,
+        Field(
+            description="""
+                                               Exact memory category to search within.
                                                Choose the single most relevant category for the user fact
-                                            """)],
-    keyword: Annotated[str, Field(description="""
+                                            """
+        ),
+    ],
+    keyword: Annotated[
+        str,
+        Field(
+            description="""
                                 Short, focused search phrase or keywords (2-6 words) describing the topic.
                                 (e.g., 'nhạc yêu thích', 'email đồng nghiệp', 'ngành học').
-                                Do not pass a full conversational sentence. 
-                            """)] = "",
-    res_limit: Annotated[int, Field(
-                                ge=1,
-                                le=20,
-                                description="Maximum number of matching memory records to return (default: 6)."
-                            )] = 6
+                                Do not pass a full conversational sentence.
+                            """
+        ),
+    ] = "",
+    res_limit: Annotated[
+        int,
+        Field(
+            ge=1,
+            le=20,
+            description="Maximum number of matching memory records to return (default: 6).",
+        ),
+    ] = 6,
 ):
     """
         Search the user's long-term personal memory within a specific category.
@@ -90,109 +95,91 @@ async def get_user_information(
     """
     try:
         category_value = MemoryCategory(category).value
-        const_k = max(round(res_limit * 1.5), 5)    
-        
-        docs = (
-            supabase.table("user_memories")
-                .select("content")
-                .eq("category", category_value)
-                .eq("status", "Still true")
-                .execute()
-        )
-        
-        if not docs.data:
-            return {"success": True, "content": "this category has no valuable content"}
-        
-        all_docs = [infor.get("content") for infor in docs.data]
-        
-        if not keyword:
+        cleaned_keyword = keyword.strip()
+
+        if not cleaned_keyword:
+            async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    "SELECT content FROM user_memories "
+                    "WHERE category = %s AND status = 'Still true' "
+                    "ORDER BY updated_at DESC, id DESC LIMIT %s",
+                    (category_value, res_limit),
+                )
+                rows = await cur.fetchall()
+
+            if not rows:
+                return {"success": True, "content": "this category has no valuable content"}
             return {
                 "success": True,
-                "content": "\n".join([doc for doc in all_docs[:const_k]])
+                "content": "\n".join(row["content"] for row in rows),
             }
 
-            
-        tokenize_docs = bm25s.tokenize(
-            [ViTokenizer.tokenize(doc) for doc in all_docs],
-            stopwords=vietnamese_stopword, 
-            token_pattern=r"(?u)\b\w+\b"
-        )
-        tokenize_keyword = bm25s.tokenize(
-            ViTokenizer.tokenize(keyword),
-            stopwords=vietnamese_stopword, 
-            token_pattern=r"(?u)\b\w+\b"
-        )
-        retriever = bm25s.BM25()
-        retriever.index(tokenize_docs)
-        
-        result, score = retriever.retrieve(tokenize_keyword, k = min(const_k, len(all_docs)))
-            
-        embedded_content = embedding(keyword, "RETRIEVAL_QUERY")
-        embedding_query = (
-            supabase.rpc("get_personal_information",{
-                    "category_query": category_value,
-                    "res_limit": const_k,
-                    "embedding_query": embedded_content
-                })
-                .execute()
-        )
-        
-        embedding_doc = [
-            Document(page_content=infor.get("content", "")) 
-            for infor in getattr(embedding_query, "data", [])
-        ]
-        
-        BM25_doc = [
-            Document(page_content=all_docs[x])
-            for x in result[0]
-        ]
-            
-        assemble_retriever = _reciprocal_rank_fusion(result_lists=[embedding_doc, BM25_doc])[:res_limit]
-        
+        tokenized_query = tokenize_vietnamese_for_fts(cleaned_keyword)
+        embedded_content = await aembedding(cleaned_keyword, "RETRIEVAL_QUERY")
+        vector_literal = _format_pgvector(embedded_content)
+
+        async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "SELECT id, category, content, fts_rank, vec_rank, rrf_score "
+                "FROM public.hybrid_search_user_memories("
+                "query_text => %s, "
+                "query_embedding => %s::vector, "
+                "category_filter => %s, "
+                "match_count => %s, "
+                "rrf_k => %s)",
+                (tokenized_query, vector_literal, category_value, res_limit, DEFAULT_RRF_K),
+            )
+            rows = await cur.fetchall()
+
+        if not rows:
+            return {"success": True, "content": "this category has no valuable content"}
+
         return {
             "success": True,
-            "content": "\n".join([doc.page_content for doc in assemble_retriever])
+            "content": "\n".join(row.get("content", "") for row in rows),
         }
     except Exception as e:
-        print(f"[get_user_information] error: {e}")
+        logger.exception("[get_user_information] error")
         return {"success": False, "error": f"Cannot get user's information: {e}"}
-    
-    
+
+
 @tool
 async def get_all_user_information(
-    category: Annotated[MemoryCategory, Field(description="Category of this user information")]
+    category: Annotated[MemoryCategory, Field(description="Category of this user information")],
 ):
     """
         get all user personal information belong to a specific category
     """
     try:
         category_value = MemoryCategory(category).value
-        docs = (
-            supabase.table("user_memories")
-                .select("id, content")
-                .eq("category", category_value)
-                .eq("status", "Still true")
-                .execute()
-        )
+        async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "SELECT id, content FROM user_memories WHERE category = %s AND status = 'Still true'",
+                (category_value,),
+            )
+            rows = await cur.fetchall()
 
-        if not docs.data:
+        if not rows:
             return {"success": True, "content": []}
 
         return {
             "success": True,
-            "content": [{ 
-                "id": information.get("id"),
-                "information": information.get("content")
-                } for information in docs.data
-            ]
+            "content": [
+                {
+                    "id": row.get("id"),
+                    "information": row.get("content"),
+                }
+                for row in rows
+            ],
         }
     except Exception as e:
-        print(f"[get_all_user_information] error: {e}")
+        logger.exception("[get_all_user_information] error")
         return {"success": False, "error": f"Cannot get all user's information: {e}"}
-    
+
+
 @tool
 async def update_user_information(
-    id: Annotated[int, Field(description="target user information id")]
+    id: Annotated[int, Field(description="target user information id")],
 ):
     """
         update an user information
@@ -200,27 +187,25 @@ async def update_user_information(
         set Not true anymore making the information is not true anymore and will not be use as a reference
     """
     try:
-        
-        docs = (
-            supabase.table("user_memories")
-                .update({"status": "Not true anymore"})
-                .eq("id", id)
-                .execute()
-        )
+        async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "UPDATE user_memories SET status = 'Not true anymore' "
+                "WHERE id = %s RETURNING id, content, status",
+                (id,),
+            )
+            updated = await cur.fetchone()
 
-        if not docs.data:
+        if updated is None:
             return {"success": False, "error": f"User information id {id} not found"}
 
-        updated = docs.data[0]
         return {
             "success": True,
             "content": {
                 "id": updated.get("id", ""),
                 "content": updated.get("content", ""),
-                "status": updated.get("status", "")
-            }
+                "status": updated.get("status", ""),
+            },
         }
     except Exception as e:
-        print(f"[update_user_information] error: {e}")
+        logger.exception("[update_user_information] error")
         return {"success": False, "error": f"Cannot update user's information: {e}"}
-    

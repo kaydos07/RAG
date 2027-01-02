@@ -1,3 +1,5 @@
+import asyncio
+
 from google import genai
 from google.genai import types
 from langchain.chat_models import init_chat_model
@@ -29,3 +31,11 @@ def embedding(content: str | list[str], task_type: str):
     if isinstance(content, str):
         return res.embeddings[0].values
     return [emb.values for emb in res.embeddings]
+
+
+async def aembedding(
+    content: str | list[str],
+    task_type: str,
+) -> list[float] | list[list[float]]:
+    """Run synchronous Google GenAI embedding in a worker thread."""
+    return await asyncio.to_thread(embedding, content, task_type)
