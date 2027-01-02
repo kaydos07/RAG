@@ -8,6 +8,25 @@ import pytest
 
 import app.config.checkpointer as checkpointer_mod
 import app.config.database as database_mod
+from app.config.settings import Settings
+
+
+def test_settings_ignores_legacy_supabase_env_vars() -> None:
+    assert "SUPABASE_URL" not in Settings.model_fields
+    assert "SUPABASE_KEY" not in Settings.model_fields
+
+    cfg = Settings(
+        _env_file=None,
+        MODEL_API_KEY="k",
+        MODEL_NAME="m",
+        EMBEDDING_MODEL_NAME="e",
+        POSTGRESQL_CNS="postgresql://x",
+        SUPABASE_URL="https://legacy",
+        SUPABASE_KEY="legacy-key",
+    )
+    assert cfg.DEFAULT_USER_ID == "default"
+    assert not hasattr(cfg, "SUPABASE_URL")
+    assert not hasattr(cfg, "SUPABASE_KEY")
 
 
 def test_database_module_has_no_supabase_dependency() -> None:
